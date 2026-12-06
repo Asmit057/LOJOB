@@ -19,6 +19,15 @@ _TEST_ENV = (
         "CONNECTOR_MIN_REQUEST_INTERVAL_SECONDS": "0",
         "ADZUNA_APP_ID": "test-id",
         "ADZUNA_APP_KEY": "test-key",
+        # Never use the real keys from .env in tests: no real AI calls, emails or chat messages.
+        "AI_PROVIDER": "",
+        "AI_API_KEY": "",
+        "OPENAI_API_KEY": "",
+        "NOTIFY_SMTP_HOST": "",
+        "NOTIFY_SMTP_USERNAME": "",
+        "NOTIFY_SMTP_PASSWORD": "",
+        "ADMIN_EMAILS": "",
+        "CONTACT_EMAIL": "",
     }
 )
 os.environ.update(_TEST_ENV)
