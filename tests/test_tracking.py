@@ -29,7 +29,7 @@ async def notes(client: AsyncClient, headers: dict[str, str], **params: Any) -> 
 async def test_runner_events_notify_and_email_once(client: AsyncClient, auth_headers: dict[str, str], fakes,  # noqa: F811
                                                    mailbox) -> None:
     form, _ = fakes
-    form.per_title = {"/jobs/3": "NEEDS_INPUT"}
+    form.per_title = {"token=3": "NEEDS_INPUT"}
     await ready_user(client, auth_headers)
     # Discovery already created a high-match alert for the 100% backend role (threshold 80).
     high = await notes(client, auth_headers, type="HIGH_MATCH")
@@ -120,7 +120,7 @@ async def test_status_tracking_history_dashboard_and_summary(client: AsyncClient
 async def test_inbox_suggestions_need_your_ok(client: AsyncClient, auth_headers: dict[str, str], fakes,  # noqa: F811
                                               monkeypatch: pytest.MonkeyPatch) -> None:
     form, _ = fakes
-    form.per_title = {"/jobs/3": "SUBMITTED_UNCONFIRMED"}
+    form.per_title = {"token=3": "SUBMITTED_UNCONFIRMED"}
     await ready_user(client, auth_headers)
     await go_live(client, auth_headers)
     await run(client, auth_headers)

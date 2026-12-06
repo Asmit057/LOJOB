@@ -33,8 +33,72 @@ def form(action: str = "/submit", extra: str = "", attrs: str = "") -> str:
             f'{FIELDS}{extra}<button type="submit">Submit application</button></form>')
 
 
+def combobox(cid: str, label: str, options: list[str], search: bool = False) -> str:
+    """A custom dropdown like Greenhouse's (React-select): a role=combobox text input + a listbox shown on click,
+    an aria-hidden required helper input, and the chosen value posted in a hidden field. With search=True the
+    options only appear after typing (like a "School" or "City" search)."""
+    opts = ",".join(f'"{o}"' for o in options)
+    return (f'<div class="field"><label id="{cid}-label" for="{cid}">{label}*</label>'
+            f'<input id="{cid}" role="combobox" aria-required="true" aria-controls="{cid}-lb" '
+            f'aria-labelledby="{cid}-label" autocomplete="off">'
+            f'<input required tabindex="-1" aria-hidden="true" class="requiredInput" value="">'
+            f'<input type="hidden" name="{cid}"><div id="{cid}-lb" role="listbox"></div>'
+            f'<script>comboBox("{cid}", [{opts}], {str(search).lower()});</script></div>')
+
+
+COMBO_JS = """<script>
+function comboBox(id, options, search) {
+  const el = document.getElementById(id), lb = document.getElementById(id + "-lb");
+  const show = () => {
+    const q = el.value.toLowerCase();
+    const list = search && !q ? [] : options.filter(o => o.toLowerCase().includes(q) || !q);
+    lb.innerHTML = "";
+    for (const o of list) {
+      const d = document.createElement("div"); d.setAttribute("role", "option"); d.textContent = o;
+      d.onclick = () => { el.value = o; document.getElementsByName(id)[0].value = o;
+                          el.nextElementSibling.value = o; lb.innerHTML = ""; };
+      lb.appendChild(d);
+    }
+  };
+  el.addEventListener("click", show); el.addEventListener("input", show);
+  el.addEventListener("keydown", e => { if (e.key === "Escape") lb.innerHTML = ""; });
+}
+</script>"""
+
+GREENHOUSE = COMBO_JS + (
+    '<form id="application-form" action="/submit" method="post" enctype="multipart/form-data">'
+    '<label for="first_name">First Name*</label><input id="first_name" name="first_name" aria-required="true">'
+    '<label for="last_name">Last Name*</label><input id="last_name" name="last_name" aria-required="true">'
+    '<label for="email">Email*</label><input id="email" name="email" aria-required="true">'
+    '<fieldset><legend>Phone</legend>'
+    + combobox("country", "Country", ["India", "Indonesia", "United States"]) +
+    '<input type="search" aria-label="Search" style="width:0;height:0;border:0;padding:0">'
+    '<label for="phone">Phone*</label><input id="phone" name="phone" type="tel" aria-required="true"></fieldset>'
+    '<div role="group" aria-labelledby="upload-label-resume"><div id="upload-label-resume">Resume/CV</div>'
+    '<button type="button">Attach</button><label for="resume">Attach</label>'
+    '<input id="resume" name="resume" type="file" style="position:absolute;width:1px;height:1px"></div>'
+    + combobox("school", "School", ["Indian Institute of Technology Delhi", "Delhi University"], search=True)
+    + combobox("degree", "Degree", ["Bachelor's Degree", "Master's Degree"]) +
+    '<label for="employer">Who is your current or previous employer?*</label>'
+    '<input id="employer" name="employer" aria-required="true">'
+    '<label for="grad">Year of graduation*</label><input id="grad" name="grad" aria-required="true">'
+    '<fieldset><legend>Please select the country or countries you anticipate working in. *</legend>'
+    '<label><input type="checkbox" name="countries[]" value="Brazil">Brazil</label>'
+    '<label><input type="checkbox" name="countries[]" value="India">India</label>'
+    '<label><input type="checkbox" name="countries[]" value="Singapore">Singapore</label></fieldset>'
+    '<label for="nda">Please review the NDA and indicate your agreement by typing your full name below*</label>'
+    '<input id="nda" name="nda" aria-required="true">'
+    + combobox("privacy", "I acknowledge that I have read the Candidate Privacy Notice", ["Acknowledge"]) +
+    '<button type="submit">Submit application</button></form>')
+
 PAGES = {
     "/form": page(form()),
+    "/greenhouse": page(GREENHOUSE),
+    # The same form protected by reCAPTCHA Enterprise: only its script tag is there when the form renders.
+    "/greenhouse-captcha": page(GREENHOUSE + '<script src="/recaptcha/enterprise.js?render=test"></script>'),
+    # A company careers page: a job search box is not an application form (e.g. stripe.com/careers/search).
+    "/careers-search": page('<form action="/search" method="get"><input name="q" placeholder="Search jobs"><select name="team"><option>All teams</option></select><button type="submit">Search</button></form><p>Backend Engineer</p>'),
+    "/careers-search-apply": page('<form action="/search" method="get"><input name="q" placeholder="Search jobs"><select name="team"><option>All teams</option></select><button type="submit">Search</button></form><a href="/form">Apply now</a>'),
     "/job": page('<p>Great role.</p><a href="/form">Apply now</a>'),
     "/captcha": page(form(extra='<div class="g-recaptcha" data-sitekey="test-key"></div>')),
     "/login": page('<form action="/login"><label>Email<input name="u"></label>'
@@ -91,7 +155,11 @@ class FormServer:
                         continue
                     filename = part.get_filename()
                     payload = part.get_payload(decode=True) or b""
-                    fields[name] = {"filename": filename, "bytes": payload} if filename else payload.decode()
+                    value = {"filename": filename, "bytes": payload} if filename else payload.decode()
+                    if name.endswith("[]"):                       # checkbox group: every ticked value
+                        fields.setdefault(name, []).append(value)
+                    else:
+                        fields[name] = value
                 server_self.submissions.append({"path": self.path, "fields": fields})
                 if self.path == "/submit":
                     return self._send(page("<h2>Thank you for applying!</h2><p>We will be in touch.</p>"))

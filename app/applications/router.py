@@ -318,7 +318,7 @@ async def apply_to_job(job_id: uuid.UUID, payload: ApplyRequest, user: CurrentUs
     if await db.scalar(select(Application.id).where(Application.user_id == user.id, Application.job_id == job.id)):
         raise HTTPException(status.HTTP_409_CONFLICT, "You already have an application for this job")
     ctx = await load_context(db, user.id)
-    decision = decision_for(ctx, job, match)
+    decision = decision_for(ctx, job, match, user_chose=True)
     if decision.outcome == Outcome.BLOCKED:
         raise HTTPException(status.HTTP_409_CONFLICT, {"message": "Can't apply", "reasons": decision.blockers})
     assisted = decision.outcome == Outcome.USER_ASSISTED

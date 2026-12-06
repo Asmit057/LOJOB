@@ -77,18 +77,26 @@ def find_duplicate(ctx: UserContext, job: Job, match: JobMatch, queued: list[Job
     return None
 
 
-def decision_for(ctx: UserContext, job: Job, match: JobMatch, queued: list[Job] | None = None) -> Decision:
+def decision_for(ctx: UserContext, job: Job, match: JobMatch, queued: list[Job] | None = None, *,
+                 user_chose: bool = False) -> Decision:
+    """Whether and how this job can be applied to.
+
+    The minimum match score only limits automatic applying: when you pick a job yourself (user_chose), it is not a
+    reason to refuse. Every other check (verified profile, resume, duplicates, closed job...) still applies.
+    """
     s = ctx.settings
+    # A job below your minimum score is labelled DISCOVERED (not a match); if you pick it yourself, treat it as one.
+    match_status = MatchStatus.MATCHED if user_chose and match.status == MatchStatus.DISCOVERED else match.status
     return decide(DecisionInput(
         approval_mode=str(s.approval_mode), auto_apply_enabled=s.auto_apply_enabled,
-        automation_paused=s.automation_paused, job_filtering_enabled=s.job_filtering_enabled,
+        automation_paused=s.automation_paused, job_filtering_enabled=s.job_filtering_enabled and not user_chose,
         minimum_match_score=s.minimum_match_score, hybrid_min_score=s.hybrid_auto_apply_min_score,
         hybrid_rules=dict(s.hybrid_rules or {}), require_approval_low_confidence=s.require_approval_low_confidence,
         resume_mode=str(s.resume_mode), profile_verified=ctx.profile_verified,
         has_primary_resume=ctx.has_primary_resume,
         source_auto_apply_enabled=ctx.source_auto_apply.get(job.source_key, True),
         job_status=str(job.status), apply_channel=str(job.apply_channel), source_key=job.source_key,
-        company=job.company_name, match_status=str(match.status), match_score=match.match_score,
+        company=job.company_name, match_status=str(match_status), match_score=match.match_score,
         confidence=match.confidence, missing_skills=list(match.missing_skills or []),
         location_fit=match.location_fit, duplicate_of=find_duplicate(ctx, job, match, queued),
     ))

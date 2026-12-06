@@ -18,6 +18,7 @@ import logging
 import re
 import uuid
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -69,6 +70,7 @@ class Resolution:
 
 
 COVER_LETTER_FILE = "<cover_letter>"
+GROUP_SEP = "\n"   # separates the chosen options of a checkbox group in Fill.value
 # Never answered by rules or AI, whatever the wording: only verified profile facts / Answer Bank entries.
 NEVER_GUESS = re.compile(r"\b(salary|ctc|compensation|pay\b|notice|when can you (join|start)|joining|start date|"
                          r"availab|visa|sponsor|authori[sz]|work permit|citizen|relocat|reference|referee|criminal|"
@@ -86,23 +88,43 @@ FACT_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("last_name", re.compile(r"\b(last|family)\s*name\b|\bsurname\b|^lname$", re.I)),
     ("full_name", re.compile(r"^(full\s*)?name\*?$|\byour (full )?name\b|\bfull name\b|\bcandidate name\b", re.I)),
     ("email", re.compile(r"\be-?mail\b", re.I)),
+    ("phone_country", re.compile(r"^\s*phone country( code)?\s*$|^\s*country code\s*$", re.I)),
     ("phone", re.compile(r"\b(phone|mobile|contact number|cell)\b", re.I)),
     ("linkedin", re.compile(r"linked\s*in", re.I)),
     ("github", re.compile(r"git\s*hub", re.I)),
     ("portfolio", re.compile(r"\b(website|portfolio|personal (site|url)|blog)\b", re.I)),
-    ("current_company", re.compile(r"\b(current|present|latest)\s*(company|employer|organi[sz]ation)\b", re.I)),
-    ("current_title", re.compile(r"\b(current|present)\s*(job\s*)?(title|role|designation|position)\b", re.I)),
+    ("current_company", re.compile(r"\b(current|present|latest|most recent)( or (previous|most recent|last))?\s*"
+                                   r"(company|employer|organi[sz]ation)\b", re.I)),
+    ("current_title", re.compile(r"\b(current|present|most recent)( or (previous|most recent|last))?\s*(job\s*)?"
+                                 r"(title|role|designation|position)\b", re.I)),
+    ("graduation_year", re.compile(r"\b(year|date) of (graduation|passing)\b|\b(expected )?graduation (year|date)\b|"
+                                   r"\bexpected graduation\b|\bwhen did you graduate\b", re.I)),
+    ("school", re.compile(r"^\s*(school|university|college|institut(e|ion))( name)?\s*$|\bname of (your )?(school|"
+                          r"university|college|institut(e|ion))\b|\b(school|university|college) (attended|name)\b",
+                          re.I)),
+    ("degree", re.compile(r"^\s*degree\s*$|\bhighest (degree|qualification|level of education)\b|"
+                          r"\b(degree|qualification) (obtained|earned|name)\b", re.I)),
+    ("field_of_study", re.compile(r"^\s*(discipline|major|field of study|specialization|branch)\s*$", re.I)),
     ("years_experience", re.compile(r"\b(years|yrs)\b.*\bexperience\b|\btotal experience\b", re.I)),
     ("notice_period", re.compile(r"\bnotice period\b|\bhow soon can you (join|start)\b", re.I)),
     ("expected_salary", re.compile(r"\b(expected|desired)\s*(salary|ctc|compensation|pay)\b|\bsalary expectation", re.I)),
     ("current_salary", re.compile(r"\bcurrent\s*(salary|ctc|compensation)\b", re.I)),
-    ("location", re.compile(r"\b(current )?(location|city)\b|where are you (based|located)|\baddress\b", re.I)),
+    # Only fields that ask where you are ("Location (City)", "Current city"), not "work in the location(s) you chose".
+    ("location", re.compile(r"^\s*(your\s+)?(current\s+)?(location|city)\b|\bcurrent (location|city)\b|"
+                            r"where are you (currently )?(based|located)|\baddress\b", re.I)),
 ]
 SENSITIVE = re.compile(r"\b(gender|sex|race|racial|ethnic|ethnicity|hispanic|latino|veteran|disabilit|sexual "
-                       r"orientation|pronoun|religion|caste|marital|date of birth|age)\b", re.I)
+                       r"orientation|pronoun|religion|caste|marital|date of birth|age|identify as|transgender|"
+                       r"lgbt\w*)\b", re.I)
 CONSENT = re.compile(r"\b(i agree|i accept|i consent|i acknowledge|privacy (policy|notice)|terms (of|and)|"
-                     r"data (processing|protection)|gdpr|consent)\b", re.I)
+                     r"data (processing|protection)|gdpr|consent|opt.?in)\b", re.I)
+# Signing or agreeing to something with your name (an NDA, a declaration): only with your explicit approval.
+SIGNATURE = re.compile(r"\b(nda|non.?disclosure|signature|e.?sign|digitally sign|indicate your agreement|"
+                       r"type your (full )?name|declaration)\b", re.I)
+PHONE_COUNTRY = {"+91": "India", "+1": "United States", "+44": "United Kingdom", "+971": "United Arab Emirates",
+                 "+65": "Singapore", "+49": "Germany", "+61": "Australia", "+353": "Ireland", "+31": "Netherlands"}
 DECLINE = re.compile(r"decline|prefer not|don.?t wish|do not wish|not to (say|answer|disclose)|rather not", re.I)
+YES_WORDS = ("yes", "true", "i agree", "agree", "accept", "i accept", "i acknowledge", "acknowledge")
 RESUME = re.compile(r"\b(resume|résumé|cv)\b", re.I)
 COVER_LETTER = re.compile(r"cover\s*letter", re.I)
 
@@ -135,6 +157,22 @@ def profile_facts(profile: CandidateProfile) -> dict[str, str]:
         facts["expected_salary"] = f"{lo}" if not hi or hi == lo else f"{lo}-{hi}"
     if get("current_salary") is not None:
         facts["current_salary"] = f"{profile.current_salary}"
+    phone = (facts.get("phone") or "").replace(" ", "")
+    facts["phone_country"] = next((c for code, c in sorted(PHONE_COUNTRY.items(), key=lambda kv: -len(kv[0]))
+                                   if phone.startswith(code)), None)
+    # Verified experience fills in the current employer/title when the profile fields are empty.
+    jobs = [e for e in getattr(profile, "experience", None) or [] if e.is_verified]
+    latest_job = next((e for e in jobs if e.is_current), None) or max(
+        jobs, key=lambda e: (e.end_date or e.start_date or date.min), default=None)
+    if latest_job is not None:
+        facts["current_company"] = facts.get("current_company") or latest_job.company
+        facts["current_title"] = facts.get("current_title") or latest_job.title
+    # Your most recent verified education answers "School", "Degree", "Year of graduation".
+    schools = [e for e in getattr(profile, "education", None) or [] if e.is_verified]
+    latest = max(schools, key=lambda e: (e.end_date or e.start_date or date.min), default=None)
+    if latest is not None:
+        facts.update(school=latest.institution, degree=latest.degree, field_of_study=latest.field_of_study,
+                     graduation_year=latest.end_date.year if latest.end_date else None)
     return {k: str(v) for k, v in facts.items() if v not in (None, "")}
 
 
@@ -274,13 +312,24 @@ class AnswerResolver:
                     res.skipped_optional.append(label)
                 continue
 
-            if f.type == "checkbox" and CONSENT.search(label):
+            if SIGNATURE.search(label) or (CONSENT.search(label) and f.type != "textarea"):
+                # Accepting, acknowledging or signing (even by typing your name): only what you approved before.
                 approved = self._bank_answer(label)
-                if approved and approved.strip().lower() in ("yes", "true", "i agree", "agree", "accept"):
-                    res.fills.append(Fill(f.key, label, "yes", "consent:answer_bank"))
+                value = None
+                if approved and f.type == "checkbox":
+                    value = "yes" if approved.strip().lower() in YES_WORDS else None
+                elif approved and f.type in ("text", "email") and approved.strip().lower() in YES_WORDS:
+                    value = self.facts.get("full_name")             # typed-name signature
+                elif approved and f.options:
+                    value = _pick_option(approved, f.options)
+                elif approved and f.type not in ("text", "email"):
+                    value = approved
+                if value:
+                    res.fills.append(Fill(f.key, label, value, "consent:answer_bank"))
                 elif f.required:
-                    res.pending.append(PendingQuestion(f.key, label, f.type, [],
-                                                       "Consent required: answer 'yes' to allow accepting this"))
+                    res.pending.append(PendingQuestion(f.key, label, f.type, f.options,
+                                                       "Consent required: only you can accept or sign this (answer "
+                                                       "once and it is remembered)"))
                 else:
                     res.skipped_optional.append(label)
                 continue
@@ -299,6 +348,18 @@ class AnswerResolver:
                     value, source = bank, "answer_bank"
             if value is None and (smart := self._smart_answer(f, label)) is not None:
                 value, source = smart
+            if value is not None and f.type == "checkbox_group":
+                picks = [_pick_option(part, f.options) for part in re.split(r"\s*[,;/]\s*|\s+and\s+", value) if part]
+                picked = GROUP_SEP.join(p for p in picks if p) if picks and all(picks) else None
+                if picked is None:
+                    if f.required:
+                        res.pending.append(PendingQuestion(f.key, label, f.type, f.options,
+                                                           f"Your answer '{value[:60]}' doesn't match the options"))
+                    else:
+                        res.skipped_optional.append(label)
+                    continue
+                res.fills.append(Fill(f.key, label, picked, source or "profile"))
+                continue
             if value is not None and f.options:
                 picked = _pick_option(value, f.options)
                 if picked is None:

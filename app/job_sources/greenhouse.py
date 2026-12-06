@@ -8,6 +8,11 @@ from app.job_sources.utils import finalize, html_to_text, map_workplace, parse_d
 API = "https://boards-api.greenhouse.io/v1/boards/{token}/jobs"
 
 
+
+def embed_form_url(board_token: str, job_id: object) -> str:
+    """Greenhouse's official application form for one job (what company careers pages embed)."""
+    return f"https://job-boards.greenhouse.io/embed/job_app?for={board_token}&token={job_id}"
+
 class GreenhouseConnector(BoardConnector):
     key = "greenhouse"
     ats_type = "greenhouse"
@@ -39,7 +44,9 @@ class GreenhouseConnector(BoardConnector):
             posted_at=parse_datetime(j.get("first_published") or j.get("updated_at")),
             application_deadline=parse_date(j.get("application_deadline")),
             original_url=url,
-            apply_url=url,
+            # Many companies point absolute_url at their own careers site, which shows the Greenhouse form inside a
+            # frame (or not at all). Apply on Greenhouse's embeddable form: the same official form, always there.
+            apply_url=embed_form_url(company.board_token, j["id"]),
             ats_type="greenhouse",
             ats_board=company.board_token,
         ))

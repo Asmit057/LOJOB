@@ -61,6 +61,9 @@ async def test_greenhouse_normalization_and_missing_board(fetcher: HttpFetcher) 
     assert job.location == "Bengaluru, India" and job.department == "Engineering"
     assert "alert(" not in job.description and "FastAPI" in job.description  # HTML + scripts stripped
     assert job.apply_channel == ApplyChannel.ATS_FORM and job.ats_board == "gitlab"
+    # The listing keeps the company's own link; applying uses Greenhouse's official embeddable form.
+    assert job.apply_url == "https://job-boards.greenhouse.io/embed/job_app?for=gitlab&token=111"
+    assert job.original_url != job.apply_url
     assert result.jobs[2].workplace_type == WorkplaceType.REMOTE and result.jobs[2].is_remote
     assert result.company_status[gitlab.id][0] == "OK"
     assert result.company_status[nope.id][0] == "NOT_FOUND"  # one bad board doesn't fail the connector

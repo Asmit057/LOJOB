@@ -282,6 +282,7 @@ async def _record_form_result(db: AsyncSession, app: Application, job: Job, sett
         return "needs_input"
     if o in ("BLOCKED_CAPTCHA", "BLOCKED_LOGIN", "NO_FORM"):
         app.error = result.message
+        app.pending_questions = []          # you finish it on the site; earlier questions no longer apply
         await set_status(db, app, ApplicationStatus.ASSISTED,
                          f"{result.message}. Automation stopped; open the original listing to finish.", "WARNING")
         return "assisted"

@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from app.apply_engine.answers import COVER_LETTER_FILE, AnswerResolver, FormField, Resolution
+from app.apply_engine.answers import COVER_LETTER_FILE, GROUP_SEP, AnswerResolver, FormField, Resolution
 
 Outcome = Literal["SUBMITTED_CONFIRMED", "SUBMITTED_UNCONFIRMED", "DRY_RUN_FILLED", "NEEDS_INPUT",
                   "BLOCKED_CAPTCHA", "BLOCKED_LOGIN", "NO_FORM", "VALIDATION_ERROR", "ERROR",
@@ -26,6 +26,9 @@ CAPTCHA_SELECTORS = [
     "iframe[src*='recaptcha']", "iframe[src*='hcaptcha']", "iframe[src*='challenges.cloudflare.com']",
     ".g-recaptcha", ".h-captcha", ".cf-turnstile", "[data-sitekey]", "script[src*='recaptcha/api']",
     "script[src*='hcaptcha.com']", "script[src*='turnstile']", "#captcha", "[id*='captcha' i]",
+    # reCAPTCHA Enterprise / recaptcha.net (e.g. every Greenhouse job-boards form): its iframe loads late, the
+    # script tag is there as soon as the form renders.
+    "script[src*='/recaptcha/']", "iframe[title='reCAPTCHA']",
 ]
 CONFIRM_RE = re.compile(
     r"thank(s| you) for (applying|your application|your interest)|application (has been |was )?(submitted|received|"
@@ -40,13 +43,17 @@ ERROR_SELECTORS = ["[aria-invalid='true']", ".error:visible", ".field-error", "[
 _EXTRACT_JS = r"""
 (form) => {
   const text = (el) => (el ? (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim() : "");
+  const byIds = (ids) => ids.split(" ").map(id => text(document.getElementById(id))).join(" ").trim();
+  const GENERIC = /^(attach|upload|browse|choose( a)? file|select( a)? file|drop files? here)$/i;
   const labelFor = (el) => {
     let t = "";
     if (el.id) { const l = form.querySelector(`label[for="${CSS.escape(el.id)}"]`); if (l) t = text(l); }
     if (!t && el.closest("label")) t = text(el.closest("label"));
     if (!t && el.getAttribute("aria-label")) t = el.getAttribute("aria-label");
-    if (!t && el.getAttribute("aria-labelledby")) {
-      t = el.getAttribute("aria-labelledby").split(" ").map(id => text(document.getElementById(id))).join(" ");
+    if (!t && el.getAttribute("aria-labelledby")) t = byIds(el.getAttribute("aria-labelledby"));
+    if (!t || GENERIC.test(t)) {   // e.g. Greenhouse: <div role=group aria-labelledby=..>Resume/CV ... <label>Attach
+      const g = el.closest("[role=group][aria-labelledby]");
+      if (g) t = byIds(g.getAttribute("aria-labelledby")) || t;
     }
     if (!t) { const fs = el.closest("fieldset"); if (fs) t = text(fs.querySelector("legend")); }
     if (!t && el.placeholder) t = el.placeholder;
@@ -54,26 +61,37 @@ _EXTRACT_JS = r"""
     return t.slice(0, 300);
   };
   const visible = (el) => { const s = getComputedStyle(el); return s.display !== "none" && s.visibility !== "hidden"; };
-  const out = []; const radios = {};
+  const all = Array.from(form.querySelectorAll("input, textarea, select"));
+  const boxNames = {};
+  for (const el of all) if (el.type === "checkbox" && el.name) boxNames[el.name] = (boxNames[el.name] || 0) + 1;
+  const out = []; const groups = {};
   let i = 0;
-  for (const el of form.querySelectorAll("input, textarea, select")) {
-    const type = (el.tagName === "SELECT") ? "select" : (el.tagName === "TEXTAREA" ? "textarea" : (el.type || "text"));
-    if (["hidden", "submit", "button", "reset", "image", "password"].includes(type)) continue;
+  for (const el of all) {
+    let type = (el.tagName === "SELECT") ? "select" : (el.tagName === "TEXTAREA" ? "textarea" : (el.type || "text"));
+    if (["hidden", "submit", "button", "reset", "image", "password", "search"].includes(type)) continue;
     if (type !== "file" && !visible(el)) continue;
-    const label = labelFor(el);
+    // Helper inputs that mirror a custom dropdown's value (aria-hidden, unlabeled) are not questions.
+    if (type !== "file" && el.getAttribute("aria-hidden") === "true") continue;
+    if (type !== "file" && !el.offsetWidth && !el.offsetHeight) continue;
+    if (el.getAttribute("role") === "combobox" && el.tagName === "INPUT") type = "combobox";
+    let label = labelFor(el);
+    const fsl = el.closest("fieldset") ? text(el.closest("fieldset").querySelector("legend")) : "";
+    if (/phone/i.test(fsl) && !/phone/i.test(label)) label = "Phone " + label;   // the phone number's country picker
     const required = el.required || el.getAttribute("aria-required") === "true" || /\*\s*$/.test(label);
-    if (type === "radio") {
+    const grouped = type === "radio" || (type === "checkbox" && el.name && boxNames[el.name] > 1);
+    if (grouped) {
       const g = el.name || ("radio" + i);
-      if (!radios[g]) {
+      if (!groups[g]) {
         const fs = el.closest("fieldset"); const legend = fs ? text(fs.querySelector("legend")) : "";
-        radios[g] = {key: "g_" + g, label: (legend || g).replace(/\*\s*$/, "").trim(), type: "radio",
+        groups[g] = {key: "g_" + g, label: (legend || g).replace(/\*\s*$/, "").trim(),
+                     type: type === "radio" ? "radio" : "checkbox_group",
                      required: /\*\s*$/.test(legend), options: [], name: g};
-        out.push(radios[g]);
+        out.push(groups[g]);
       }
       const optLabel = labelFor(el);
       el.setAttribute("data-autoapply-key", "g_" + g + "::" + optLabel);
-      radios[g].options.push(optLabel);
-      radios[g].required = radios[g].required || required;
+      groups[g].options.push(optLabel);
+      groups[g].required = groups[g].required || required;
       continue;
     }
     const key = "f" + (i++);
@@ -126,6 +144,12 @@ async def _score(container: Any) -> int:
         await container.locator("input, textarea, select").count()
 
 
+async def _looks_like_application(container: Any) -> bool:
+    """An application form asks for a resume (file upload) or your email; a search or newsletter box does not."""
+    return bool(await container.locator("input[type=file]").count()
+                or await container.locator("input[type=email], input[name*='email' i], input[id*='email' i]").count())
+
+
 async def _find_form(page: Any, wait_ms: int = 10_000) -> Any | None:
     try:  # single-page apps render their fields after load
         await page.wait_for_selector("input:not([type=hidden]), textarea, select", timeout=wait_ms)
@@ -135,6 +159,8 @@ async def _find_form(page: Any, wait_ms: int = 10_000) -> Any | None:
     best, best_score = None, -1
     for i in range(await forms.count()):
         form = forms.nth(i)
+        if not await _looks_like_application(form):
+            continue
         score = await _score(form)
         if score > best_score:
             best, best_score = form, score
@@ -162,6 +188,30 @@ async def _open_form(page: Any, steps: list[str]) -> Any | None:
     return None
 
 
+async def _read_fields(page: Any, form: Any) -> list[FormField]:
+    """The form's questions. Custom dropdowns (role=combobox) are opened once to read their options."""
+    raw = await form.evaluate(_EXTRACT_JS)
+    for f in raw:
+        if f["type"] == "combobox":
+            f["options"] = await _combobox_options(page, form.locator(f'[data-autoapply-key="{f['key']}"]'))
+    return [FormField(**{k: v for k, v in f.items() if k in ("key", "label", "type", "required", "options")})
+            for f in raw]
+
+
+async def _combobox_options(page: Any, el: Any) -> list[str]:
+    """Open a custom dropdown, read its listed options, close it. Search-as-you-type lists show none: []."""
+    try:
+        await el.click(timeout=3000)
+        await page.wait_for_timeout(250)
+        listbox_id = await el.get_attribute("aria-controls")
+        opts = page.locator(f'[id="{listbox_id}"] [role=option]') if listbox_id else page.locator("[role=option]")
+        texts = [t.strip() for t in (await opts.all_inner_texts())[:200]]
+        await el.press("Escape")
+        return [t for t in texts if t and not re.match(r"^(no options|loading|select|type to search)", t, re.I)]
+    except Exception:  # noqa: BLE001 - reading options is best-effort
+        return []
+
+
 async def _fill(form: Any, resolution: Resolution, resume_path: Path | None, lenient: bool = False) -> int:
     filled = 0
     for fill in resolution.fills:
@@ -176,12 +226,16 @@ async def _fill(form: Any, resolution: Resolution, resume_path: Path | None, len
 
 
 async def _fill_one(form: Any, fill: Any, resume_path: Path | None) -> None:
-    if fill.key.startswith("g_"):  # radio group: check the option whose label is the answer
-        await form.locator(f'[data-autoapply-key="{fill.key}::{fill.value}"]').check()
+    if fill.key.startswith("g_"):  # radio / checkbox group: check the option(s) whose label is the answer
+        for option in fill.value.split(GROUP_SEP):
+            await form.locator(f'[data-autoapply-key="{fill.key}::{option}"]').check()
         return
     el = form.locator(f'[data-autoapply-key="{fill.key}"]')
-    kind = await el.evaluate("e => e.tagName === 'SELECT' ? 'select' : (e.type || 'text')")
-    if kind == "file":
+    kind = await el.evaluate("e => e.tagName === 'SELECT' ? 'select' : "
+                             "(e.getAttribute('role') === 'combobox' ? 'combobox' : (e.type || 'text'))")
+    if kind == "combobox":
+        await _choose_in_combobox(form.page, el, fill.value)
+    elif kind == "file":
         if resume_path is not None:
             await el.set_input_files(str(resume_path))
     elif kind == "select":
@@ -191,6 +245,27 @@ async def _fill_one(form: Any, fill: Any, resume_path: Path | None) -> None:
             await el.check()
     else:
         await el.fill(fill.value)
+
+
+async def _choose_in_combobox(page: Any, el: Any, value: str) -> None:
+    """Type into a custom dropdown and click the option that matches the answer (never just the first one)."""
+    from rapidfuzz import fuzz, process
+
+    await el.click()
+    await el.fill(value[:80])
+    listbox_id = await el.get_attribute("aria-controls")
+    opts = page.locator(f'[id="{listbox_id}"] [role=option]') if listbox_id else page.locator("[role=option]")
+    texts: list[str] = []
+    for _ in range(12):  # search-as-you-type lists load their options after typing
+        await page.wait_for_timeout(250)
+        texts = [t.strip() for t in await opts.all_inner_texts()]
+        if texts and not re.match(r"^(loading|searching)", texts[0], re.I):
+            break
+    best = process.extractOne(value, texts, scorer=fuzz.WRatio) if texts else None
+    if best is None or best[1] < 85:
+        await el.press("Escape")
+        raise ValueError(f"No option matching {value!r}")
+    await opts.nth(best[2]).click()
 
 
 async def _page_text(page: Any) -> str:
@@ -233,9 +308,11 @@ async def apply_via_form(url: str, resolver: AnswerResolver, resume_path: Path |
                 return FormRunResult("NO_FORM", "No application form found on the page", screenshot=await shot(),
                                      final_url=page.url, steps=steps)
 
-            fields = [FormField(**{k: v for k, v in f.items() if k in ("key", "label", "type", "required", "options")})
-                      for f in await form.evaluate(_EXTRACT_JS)]
+            fields = await _read_fields(page, form)
             steps.append(f"Found {len(fields)} fields")
+            if await _has_captcha(page):  # scripts that loaded while the form rendered
+                return FormRunResult("BLOCKED_CAPTCHA", "A CAPTCHA protects this form: please apply manually",
+                                     fields=fields, screenshot=await shot(), final_url=page.url, steps=steps)
             resolution = resolver.resolve(fields)
             if resolution.pending and (n := await resolver.answer_with_ai(resolution)):
                 steps.append(f"Answered {n} open question(s) from your verified profile with AI")
@@ -327,9 +404,7 @@ async def assist_via_form(url: str, resolver: AnswerResolver, resume_path: Path 
             fields: list[FormField] = []
             resolution: Resolution | None = None
             if form is not None:
-                fields = [FormField(**{k: v for k, v in f.items() if k in ("key", "label", "type", "required",
-                                                                             "options")})
-                          for f in await form.evaluate(_EXTRACT_JS)]
+                fields = await _read_fields(page, form)
                 resolution = resolver.resolve(fields)
                 if resolution.pending:
                     await resolver.answer_with_ai(resolution)
@@ -378,8 +453,10 @@ async def inspect_form(url: str, *, headless: bool = True, page_timeout: float =
             login = bool(await page.locator("input[type=password]").count())
             form = None if login else await _open_form(page, steps)
             captcha = await _has_captcha(page)
-            fields = await form.evaluate(_EXTRACT_JS) if form is not None else []
+            fields = await _read_fields(page, form) if form is not None else []
+            captcha = captcha or await _has_captcha(page)   # scripts that loaded while the form rendered
             return {"url": page.url, "login_wall": login, "captcha": captcha, "form_found": form is not None,
-                    "fields": [{k: f[k] for k in ("label", "type", "required")} for f in fields], "steps": steps}
+                    "fields": [{"label": f.label, "type": f.type, "required": f.required} for f in fields],
+                    "steps": steps}
         finally:
             await browser.close()

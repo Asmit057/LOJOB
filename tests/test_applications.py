@@ -14,8 +14,8 @@ from app.apply_engine import runner
 from app.apply_engine.answers import PendingQuestion, Resolution
 from app.apply_engine.email_apply import build_message
 from app.apply_engine.form_engine import FormRunResult
-from app.database.models import Job
-from app.database.models.enums import ApplyChannel
+from app.database.models import Job, JobMatch
+from app.database.models.enums import ApplyChannel, MatchStatus
 from app.main import app
 from tests.conftest import API, register_and_login
 from tests.test_automation import ready_user
@@ -123,7 +123,7 @@ async def test_dry_run_by_default_then_live(client: AsyncClient, auth_headers: d
 async def test_outcomes_needs_input_review_captcha_and_failure(client: AsyncClient, auth_headers: dict[str, str],
                                                                fakes) -> None:  # noqa: ANN001
     form, _ = fakes
-    form.per_title = {"/jobs/1": "NEEDS_INPUT", "/jobs/3": "BLOCKED_CAPTCHA", "/jobs/4": "SUBMITTED_UNCONFIRMED"}
+    form.per_title = {"token=1": "NEEDS_INPUT", "token=3": "BLOCKED_CAPTCHA", "token=4": "SUBMITTED_UNCONFIRMED"}
     await ready_user(client, auth_headers)
     await go_live(client, auth_headers)
     r = await run(client, auth_headers)
@@ -163,7 +163,7 @@ async def test_outcomes_needs_input_review_captcha_and_failure(client: AsyncClie
 
 async def test_failures_are_isolated(client: AsyncClient, auth_headers: dict[str, str], fakes) -> None:  # noqa: ANN001
     form, _ = fakes
-    form.per_title = {"/jobs/1": "RAISE", "/jobs/3": "VALIDATION_ERROR"}
+    form.per_title = {"token=1": "RAISE", "token=3": "VALIDATION_ERROR"}
     await ready_user(client, auth_headers)
     await go_live(client, auth_headers)
     r = await run(client, auth_headers)
@@ -280,6 +280,24 @@ async def test_apply_endpoint_assisted_duplicates_and_isolation(client: AsyncCli
     assert (await client.post(f"{API}/jobs/{backend.id}/apply", headers=bob, json={})).status_code == 404
 
 
+async def test_you_can_apply_below_your_minimum_score(client: AsyncClient, auth_headers: dict[str, str],
+                                                     fakes, session_factory) -> None:  # noqa: ANN001
+    """The minimum score only limits automatic applying; a job you pick yourself can still be applied to."""
+    await ready_user(client, auth_headers)
+    await client.patch(f"{API}/settings", headers=auth_headers,
+                       json={"job_filtering_enabled": True, "minimum_match_score": 90})
+    async with session_factory() as s:
+        backend = await s.scalar(select(Job).where(Job.title == "Senior Backend Engineer"))
+        await s.execute(update(JobMatch).where(JobMatch.job_id == backend.id).values(
+            match_score=40, status=MatchStatus.DISCOVERED))   # what a below-minimum job looks like
+        await s.commit()
+    preview = (await client.get(f"{API}/automation/preview", headers=auth_headers)).json()
+    item = next(i for i in preview["items"] if i["job_id"] == str(backend.id))
+    assert item["outcome"] == "BLOCKED"                                   # never applied automatically
+    r = await client.post(f"{API}/jobs/{backend.id}/apply", headers=auth_headers, json={})
+    assert r.status_code == 201 and r.json()["status"] == "READY_TO_APPLY", r.text
+
+
 async def test_assisted_browser_flow(client: AsyncClient, auth_headers: dict[str, str], fakes) -> None:  # noqa: ANN001
     from app.applications.router import get_assist_executor
 
@@ -320,7 +338,7 @@ async def test_job_specific_mode_uses_tailored_resume(client: AsyncClient, auth_
     backend = (await apps(client, auth_headers))["Senior Backend Engineer"]
     detail = (await client.get(f"{API}/applications/{backend['id']}", headers=auth_headers)).json()
     assert detail["generated_resume_id"] and detail["resume_note"].startswith("Tailored resume")
-    uploaded = next(c["resume"] for c in form.calls if "/jobs/1" in c["url"])
+    uploaded = next(c["resume"] for c in form.calls if "token=1" in c["url"])
     assert uploaded.startswith(b"%PDF-1.4\n%tailored")
     gen = (await client.get(f"{API}/resumes/generated", headers=auth_headers, params={"job_id": backend["job_id"]})).json()
     assert len(gen) == 1 and gen[0]["application_id"] == backend["id"]
