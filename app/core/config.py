@@ -4,11 +4,37 @@ Only infrastructure/runtime settings live here. Per-user preferences (match scor
 limits, approval mode, resume mode, ...) are stored in the database, never here.
 """
 
+from dataclasses import dataclass
 from functools import lru_cache
+from typing import Any
 
 from cryptography.fernet import Fernet
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+@dataclass(frozen=True)
+class AIConfig:
+    provider: str
+    api_key: str
+    base_url: str | None
+    model: str
+    embedding_model: str | None
+    requests_per_minute: int
+    timeout: float
+    similarity_range: tuple[float, float]   # cosine of "unrelated" and "strongly related" texts for this model
+
+
+# Free plans: Gemini (Google AI Studio key) and Groq both speak the OpenAI API. Limits change: check your console.
+AI_PRESETS: dict[str, dict[str, Any]] = {
+    "openai": {"base_url": None, "model": "gpt-4o-mini", "embedding": "text-embedding-3-small", "rpm": 0,
+               "similarity_range": (0.15, 0.60)},
+    "gemini": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai/", "model": "gemini-flash-latest",
+               "embedding": "gemini-embedding-001", "rpm": 8, "similarity_range": (0.55, 0.85)},
+    "groq": {"base_url": "https://api.groq.com/openai/v1", "model": "llama-3.3-70b-versatile", "embedding": None,
+             "rpm": 25, "similarity_range": (0.15, 0.60)},
+    "custom": {"base_url": None, "model": "", "embedding": None, "rpm": 0, "similarity_range": (0.15, 0.60)},
+}
 
 
 class Settings(BaseSettings):
@@ -47,7 +73,16 @@ class Settings(BaseSettings):
     S3_ENDPOINT_URL: str | None = None
     MAX_RESUME_SIZE_MB: int = Field(default=5, ge=1, le=50)
 
-    # AI provider (optional). Without a key, resume parsing falls back to local rule-based extraction.
+    # AI provider (optional; free options: AI_PROVIDER=gemini or groq). Without a key everything falls back to
+    # local rules + TF-IDF. AI_PROVIDER picks sensible defaults; AI_BASE_URL / AI_MODEL / AI_EMBEDDING_MODEL
+    # override them (any OpenAI-compatible server works with AI_PROVIDER=custom).
+    AI_PROVIDER: str = Field(default="", pattern="^(|openai|gemini|groq|custom)$")
+    AI_API_KEY: str | None = None
+    AI_BASE_URL: str | None = None
+    AI_MODEL: str | None = None
+    AI_EMBEDDING_MODEL: str | None = None      # "none" turns embeddings off (Groq has none)
+    AI_REQUESTS_PER_MINUTE: int | None = Field(default=None, ge=0)   # free tiers are rate-limited; 0 = no limit
+    # Older names, still honoured (AI_PROVIDER=openai with AI_API_KEY is the same thing).
     OPENAI_API_KEY: str | None = None
     OPENAI_MODEL: str = "gpt-4o-mini"
     OPENAI_TIMEOUT_SECONDS: float = Field(default=60, gt=0)
@@ -97,6 +132,13 @@ class Settings(BaseSettings):
     INBOX_SCAN_INTERVAL_MINUTES: int = Field(default=360, ge=15)
     DAILY_SUMMARY_HOUR: int = Field(default=8, ge=0, le=23)
 
+    # Public address of this site, used for links in emails (verification, password reset, job alerts).
+    APP_BASE_URL: str = "http://localhost:8000"
+    # Shown on the Privacy and Terms pages so people can reach you (set before going public).
+    CONTACT_EMAIL: str | None = None
+    # These accounts can open the admin page (comma-separated emails).
+    ADMIN_EMAILS: str = ""
+
     # The built Angular dashboard, served by the API at "/" when present.
     FRONTEND_DIST: str = "frontend/dist/frontend/browser"
 
@@ -111,6 +153,29 @@ class Settings(BaseSettings):
                 "(python -c \"from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())\")"
             ) from exc
         return value
+
+    def ai(self) -> "AIConfig | None":
+        """The resolved AI provider, or None when no key is configured."""
+        provider = self.AI_PROVIDER or ("openai" if self.OPENAI_API_KEY else "")
+        key = self.AI_API_KEY or (self.OPENAI_API_KEY if provider == "openai" else None)
+        if not provider or not key:
+            return None
+        preset = AI_PRESETS.get(provider, AI_PRESETS["custom"])
+        openai_names = provider == "openai"
+        model = self.AI_MODEL or (self.OPENAI_MODEL if openai_names else None) or preset["model"]
+        embedding = (self.AI_EMBEDDING_MODEL or (self.OPENAI_EMBEDDING_MODEL if openai_names else None)
+                     or preset["embedding"])
+        if embedding and embedding.lower() == "none":
+            embedding = None
+        rpm = self.AI_REQUESTS_PER_MINUTE if self.AI_REQUESTS_PER_MINUTE is not None else preset["rpm"]
+        return AIConfig(provider=provider, api_key=key, base_url=self.AI_BASE_URL or preset["base_url"],
+                        model=model or "", embedding_model=embedding, requests_per_minute=rpm or 0,
+                        timeout=self.OPENAI_TIMEOUT_SECONDS,
+                        similarity_range=preset["similarity_range"])
+
+    @property
+    def admin_emails(self) -> set[str]:
+        return {e.strip().lower() for e in self.ADMIN_EMAILS.split(",") if e.strip()}
 
     @property
     def max_resume_size_bytes(self) -> int:

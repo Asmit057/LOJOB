@@ -117,6 +117,21 @@ class EmailIntegration(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     last_error: Mapped[str | None] = mapped_column(String(500))
 
 
+class WhatsAppIntegration(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Job alerts to your own WhatsApp number through CallMeBot (free, personal use: you activate your own key)."""
+
+    __tablename__ = "whatsapp_integrations"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), unique=True, index=True, nullable=False
+    )
+    phone: Mapped[str] = mapped_column(EncryptedString(), nullable=False)       # with country code, e.g. +9198...
+    api_key: Mapped[str] = mapped_column(EncryptedString(), nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    last_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(String(500))
+
+
 class Job(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """A job posting from one source. Duplicates across sources point at one canonical row."""
 
@@ -219,6 +234,13 @@ class JobMatch(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     explanation: Mapped[str | None] = mapped_column(Text)
     scored_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     scoring_hash: Mapped[str | None] = mapped_column(String(64))  # profile+job+version the score was made from
+
+    # Cover letter for this job (from verified facts only), reused until the profile or the job changes.
+    cover_letter: Mapped[str | None] = mapped_column(Text)
+    cover_letter_method: Mapped[str | None] = mapped_column(String(40))   # ai:<provider> / template
+    cover_letter_hash: Mapped[str | None] = mapped_column(String(64))
+    # When this job was sent to you in a job alert (email / WhatsApp) because it can't be applied to automatically.
+    alerted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class DiscoveryRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):

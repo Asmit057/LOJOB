@@ -41,6 +41,10 @@ DEFAULT_USER_JOB_SETTINGS: dict[str, Any] = {
     "timezone": "Asia/Kolkata",
     # Safety default: forms are filled and screenshotted but NOT submitted until you switch this off.
     "dry_run_mode": True,
+    # Write a cover letter for each job (used in applications and in job alerts).
+    "cover_letter_enabled": True,
+    # Answer extra screening questions from verified data (never salary, visa or personal questions).
+    "smart_answers_enabled": True,
 }
 
 # HYBRID mode: an eligible job is submitted automatically only if it passes all of these; otherwise it waits
@@ -76,6 +80,14 @@ DEFAULT_NOTIFICATION_SETTINGS: dict[str, Any] = {
     "high_match_threshold": 80,
     "daily_summary_enabled": True,
     "inbox_tracking_enabled": True,     # read company replies (read-only) and suggest status updates
+    # Job alerts: matching jobs that can't be applied to automatically (LinkedIn/Naukri/Workday, CAPTCHA, ...)
+    # are sent to you with their link and a cover letter, so you can apply in a minute.
+    "job_alerts_enabled": True,
+    "job_alert_channels": ["EMAIL"],    # EMAIL and/or WHATSAPP
+    "job_alert_min_score": 60,
+    "job_alert_max_jobs": 10,           # per alert message
+    # Also sent to your WhatsApp (if connected): "You applied on <date> for the role <title> at <company>".
+    "whatsapp_types": ["APPLICATION_SUBMITTED", "INTERVIEW"],
 }
 
 

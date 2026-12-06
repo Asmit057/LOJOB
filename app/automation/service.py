@@ -225,9 +225,10 @@ async def readiness(db: AsyncSession, user_id: uuid.UUID) -> dict[str, Any]:
     add("email_alerts", "info", email is not None,
         "Email connected for LinkedIn/Naukri/Indeed/Foundit alerts" if email else
         "Connect your inbox (read-only) to discover jobs from LinkedIn/Naukri/Indeed/Foundit alerts")
-    add("ai", "info", bool(get_settings().OPENAI_API_KEY),
-        "AI analysis enabled" if get_settings().OPENAI_API_KEY else
-        "No OPENAI_API_KEY: matching uses rules + TF-IDF (works, but AI improves accuracy)")
+    ai_cfg = get_settings().ai()
+    add("ai", "info", ai_cfg is not None,
+        f"AI enabled ({ai_cfg.provider}): smarter matching, cover letters and screening answers" if ai_cfg else
+        "No AI key: matching, cover letters and answers use built-in rules (set AI_PROVIDER=gemini for free AI)")
     add("jobs_scored", "info", scored is not None,
         "Jobs discovered and scored" if scored else "Run discovery (POST /jobs/discover)")
 

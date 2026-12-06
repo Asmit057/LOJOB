@@ -10,7 +10,7 @@ from typing import Protocol
 
 import openai
 
-from app.ai_engine.provider import LLMError
+from app.ai_engine.provider import LLMError, rate_limiter
 from app.core.config import get_settings
 
 MAX_EMBED_CHARS = 8000
@@ -27,28 +27,35 @@ class EmbeddingProvider(Protocol):
 
 
 class OpenAIEmbeddingProvider:
-    def __init__(self, *, api_key: str, model: str, timeout: float) -> None:
-        self._client = openai.AsyncOpenAI(api_key=api_key, timeout=timeout, max_retries=2)
+    """Embeddings through any OpenAI-compatible API (OpenAI, Gemini, ...)."""
+
+    def __init__(self, *, api_key: str, model: str, timeout: float, base_url: str | None = None,
+                 requests_per_minute: int = 0, similarity_range: tuple[float, float] = (0.15, 0.60)) -> None:
+        self._client = openai.AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=timeout, max_retries=2)
         self.model = model
+        self.rpm = requests_per_minute
+        self.similarity_range = similarity_range
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         out: list[list[float]] = []
         for i in range(0, len(texts), 100):
             batch = [t[:MAX_EMBED_CHARS] or " " for t in texts[i:i + 100]]
+            await rate_limiter.wait(self.rpm)
             try:
                 response = await self._client.embeddings.create(model=self.model, input=batch)
             except openai.OpenAIError as exc:
-                raise LLMError(f"OpenAI embeddings failed: {type(exc).__name__}") from exc
+                raise LLMError(f"Embeddings failed: {type(exc).__name__}") from exc
             out.extend(item.embedding for item in sorted(response.data, key=lambda d: d.index))
         return out
 
 
 def get_embedding_provider() -> EmbeddingProvider | None:
-    settings = get_settings()
-    if not settings.OPENAI_API_KEY:
+    cfg = get_settings().ai()
+    if cfg is None or not cfg.embedding_model:
         return None
-    return OpenAIEmbeddingProvider(api_key=settings.OPENAI_API_KEY, model=settings.OPENAI_EMBEDDING_MODEL,
-                                   timeout=settings.OPENAI_TIMEOUT_SECONDS)
+    return OpenAIEmbeddingProvider(api_key=cfg.api_key, model=cfg.embedding_model, timeout=cfg.timeout,
+                                   base_url=cfg.base_url, requests_per_minute=cfg.requests_per_minute,
+                                   similarity_range=cfg.similarity_range)
 
 
 def cosine(a: list[float], b: list[float]) -> float:
@@ -57,9 +64,11 @@ def cosine(a: list[float], b: list[float]) -> float:
     return dot / (na * nb) if na and nb else 0.0
 
 
-def embedding_similarity(a: list[float], b: list[float]) -> float:
-    """Map embedding cosine (unrelated ~0.15, strongly related ~0.6 for text-embedding-3) to 0..1."""
-    return max(0.0, min(1.0, (cosine(a, b) - 0.15) / 0.45))
+def embedding_similarity(a: list[float], b: list[float], similarity_range: tuple[float, float] = (0.15, 0.60)) -> float:
+    """Map embedding cosine to 0..1. Each model has its own scale: for text-embedding-3, unrelated texts score ~0.15
+    and strongly related ones ~0.6; Gemini embeddings sit higher (see AI_PRESETS)."""
+    lo, hi = similarity_range
+    return max(0.0, min(1.0, (cosine(a, b) - lo) / (hi - lo)))
 
 
 def tokens(text: str) -> list[str]:

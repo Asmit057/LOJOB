@@ -60,8 +60,21 @@ class NotificationSettings(BaseModel):
     high_match_threshold: int = Field(default=80, ge=0, le=100)
     daily_summary_enabled: bool = True
     inbox_tracking_enabled: bool = True
+    job_alerts_enabled: bool = Field(default=True, description="Send jobs that can't be auto-applied to you, with a "
+                                                               "link and a cover letter")
+    job_alert_channels: list[Literal["EMAIL", "WHATSAPP"]] = Field(default_factory=lambda: ["EMAIL"])
+    job_alert_min_score: int = Field(default=60, ge=0, le=100)
+    job_alert_max_jobs: int = Field(default=10, ge=1, le=30)
+    whatsapp_types: list[NotificationTypeName] = Field(
+        default_factory=lambda: ["APPLICATION_SUBMITTED", "INTERVIEW"],
+        description='Also sent to WhatsApp (if connected), e.g. "You applied on 06 Dec 2026 for the role ..."')
 
-    @field_validator("email_types")
+    @field_validator("job_alert_channels")
+    @classmethod
+    def _channels(cls, v: list[str]) -> list[str]:
+        return list(dict.fromkeys(v))
+
+    @field_validator("email_types", "whatsapp_types")
     @classmethod
     def _dedupe(cls, v: list[str]) -> list[str]:
         return list(dict.fromkeys(v))
@@ -96,6 +109,8 @@ class UserJobSettingsOut(BaseModel):
     timezone: str
     hybrid_rules: HybridRules
     dry_run_mode: bool
+    cover_letter_enabled: bool
+    smart_answers_enabled: bool
     notification_settings: NotificationSettings
     updated_at: datetime
 
@@ -121,6 +136,9 @@ class UserJobSettingsUpdate(BaseModel):
     hybrid_rules: HybridRules | None = None
     dry_run_mode: bool | None = Field(
         default=None, description="true = fill forms and screenshot them, but never click submit")
+    cover_letter_enabled: bool | None = Field(default=None, description="Write a cover letter for every job")
+    smart_answers_enabled: bool | None = Field(
+        default=None, description="Answer skill and 'why this role?' questions from your verified profile")
     notification_settings: NotificationSettings | None = None
 
     @field_validator("timezone")

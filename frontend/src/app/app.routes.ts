@@ -1,14 +1,26 @@
 import { Routes } from '@angular/router';
-import { authGuard } from './core/auth';
+import { authGuard, guestGuard } from './core/auth';
 import { ShellComponent } from './shell.component';
-import { LoginComponent } from './pages/login.component';
+import { HomeComponent } from './pages/public/home.component';
+
+const auth = () => import('./pages/public/auth-pages.component');
+const legal = () => import('./pages/public/legal.component').then(m => m.LegalComponent);
 
 export const routes: Routes = [
-  { path: 'login', component: LoginComponent },
+  // Public pages
+  { path: '', pathMatch: 'full', component: HomeComponent, title: 'LOJOB – automatic job applications' },
+  { path: 'login', canActivate: [guestGuard], title: 'Log in – LOJOB', loadComponent: () => auth().then(m => m.LoginComponent) },
+  { path: 'signup', canActivate: [guestGuard], title: 'Sign up – LOJOB', loadComponent: () => auth().then(m => m.SignupComponent) },
+  { path: 'forgot-password', title: 'Forgot password – LOJOB', loadComponent: () => auth().then(m => m.ForgotPasswordComponent) },
+  { path: 'reset-password', title: 'New password – LOJOB', loadComponent: () => auth().then(m => m.ResetPasswordComponent) },
+  { path: 'verify-email', title: 'Confirm email – LOJOB', loadComponent: () => auth().then(m => m.VerifyEmailComponent) },
+  { path: 'privacy', title: 'Privacy Policy – LOJOB', data: { page: 'privacy' }, loadComponent: legal },
+  { path: 'terms', title: 'Terms of Use – LOJOB', data: { page: 'terms' }, loadComponent: legal },
+
+  // Signed-in app
   {
-    path: '', component: ShellComponent, canActivate: [authGuard],
+    path: '', component: ShellComponent, canActivate: [authGuard], title: 'LOJOB',
     children: [
-      { path: '', pathMatch: 'full', redirectTo: 'dashboard' },
       { path: 'setup', loadComponent: () => import('./pages/setup.component').then(m => m.SetupComponent) },
       { path: 'dashboard', loadComponent: () => import('./pages/dashboard.component').then(m => m.DashboardComponent) },
       { path: 'jobs', loadComponent: () => import('./pages/jobs.component').then(m => m.JobsComponent) },
@@ -22,6 +34,8 @@ export const routes: Routes = [
       { path: 'integrations', loadComponent: () => import('./pages/integrations.component').then(m => m.IntegrationsComponent) },
       { path: 'notifications', loadComponent: () => import('./pages/notifications.component').then(m => m.NotificationsComponent) },
       { path: 'history', loadComponent: () => import('./pages/history.component').then(m => m.HistoryComponent) },
+      { path: 'account', loadComponent: () => import('./pages/account.component').then(m => m.AccountComponent) },
+      { path: 'admin', loadComponent: () => import('./pages/admin.component').then(m => m.AdminComponent) },
     ],
   },
   { path: '**', redirectTo: '' },

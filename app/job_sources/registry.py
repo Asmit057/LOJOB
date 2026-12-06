@@ -13,11 +13,13 @@ from app.job_sources.linkedin import LinkedInAlertsConnector
 from app.job_sources.naukri import NaukriAlertsConnector
 from app.job_sources.smartrecruiters import SmartRecruitersConnector
 from app.job_sources.workable import WorkableConnector
+from app.job_sources.workday import WorkdayConnector
 
 CONNECTOR_CLASSES: dict[str, type[JobSourceConnector]] = {
     cls.key: cls
     for cls in (
         GreenhouseConnector, LeverConnector, AshbyConnector, SmartRecruitersConnector, WorkableConnector,
+        WorkdayConnector,
         CompanyCareersConnector, AdzunaConnector, JoobleConnector, RemotiveConnector, ArbeitnowConnector,
         LinkedInAlertsConnector, NaukriAlertsConnector, IndeedAlertsConnector, FounditAlertsConnector,
     )

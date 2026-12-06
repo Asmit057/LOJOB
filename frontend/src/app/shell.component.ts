@@ -30,10 +30,12 @@ interface NavItem { path: string; icon: string; label: string; }
         @for (g of groups; track g.title) {
           <div class="group-title">{{ g.title }}</div>
           @for (item of g.items; track item.path) {
+            @if (item.path !== '/admin' || auth.me()?.is_admin) {
             <a class="nav-item" [routerLink]="item.path" routerLinkActive="active" (click)="small() && drawer.close()">
               <mat-icon>{{ item.icon }}</mat-icon><span>{{ item.label }}</span>
               @if (item.path === '/notifications' && unread()) { <span class="count">{{ unread() }}</span> }
             </a>
+            }
           }
         }
       </nav>
@@ -49,6 +51,12 @@ interface NavItem { path: string; icon: string; label: string; }
         </a>
         <button mat-stroked-button class="signout" (click)="auth.logout()"><mat-icon>logout</mat-icon> Sign out</button>
       </mat-toolbar>
+      @if (auth.me(); as me) {
+        @if (!me.email_verified) {
+          <div class="verify">Please confirm your email address, <b>{{ me.email }}</b>, using the link we email you.
+            <a routerLink="/account">Send a new link</a></div>
+        }
+      }
       <main class="content"><router-outlet /></main>
     </mat-sidenav-content>
   </mat-sidenav-container>`,
@@ -74,6 +82,8 @@ interface NavItem { path: string; icon: string; label: string; }
     .title { font-size: 16px; font-weight: 600; }
     .spacer { flex: 1; }
     .signout { margin-left: 4px; }
+    .verify { background: var(--jb-warn-soft); color: var(--jb-warn); padding: 10px 32px; font-size: 13.5px;
+      border-bottom: 1px solid #fedf89; }
     .content { padding: 28px 32px 40px; max-width: 1240px; margin: 0 auto; }
     @media (max-width: 900px) { .content { padding: 20px 16px 32px; } .top { padding: 0 8px; } }
   `],
@@ -108,6 +118,10 @@ export class ShellComponent implements OnInit, OnDestroy {
       { path: '/notifications', icon: 'notifications_none', label: 'Notifications' },
       { path: '/history', icon: 'history', label: 'History' },
     ] },
+    { title: 'Account', items: [
+      { path: '/account', icon: 'manage_accounts', label: 'Account' },
+      { path: '/admin', icon: 'admin_panel_settings', label: 'Admin' },
+    ] },
   ];
 
   constructor() {
@@ -119,6 +133,7 @@ export class ShellComponent implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     this.updateTitle();
+    this.auth.loadMe();
     this.refresh();
     this.timer = setInterval(() => this.refresh(), 60000);
   }

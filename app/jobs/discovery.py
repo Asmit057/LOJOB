@@ -227,6 +227,17 @@ async def execute_run(
             if run is not None:
                 run.matching_error = f"{type(exc).__name__}: {exc}"[:1000]
                 await db.commit()
+            return
+    # Jobs you have to apply to yourself (LinkedIn/Naukri/Workday, ...) go out as one alert with cover letters.
+    async with session_factory() as db:
+        try:
+            from app.notifications.job_alerts import send_job_alerts
+
+            await send_job_alerts(db, criteria.user_id, llm=llm)
+            await db.commit()
+        except Exception:  # noqa: BLE001 - alerts never fail a discovery run
+            log.exception("Job alert after discovery failed")
+            await db.rollback()
 
 
 async def _store(db: AsyncSession, run_id: uuid.UUID, criteria: SearchCriteria, outcomes: list[SourceOutcome],

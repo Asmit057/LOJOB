@@ -25,6 +25,8 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.ai_engine.cover_letter import cover_letter_html
+from app.ai_engine.provider import get_llm_provider
 from app.apply_engine.answers import AnswerResolver, build_resolver, profile_facts
 from app.apply_engine.email_apply import EmailDraft, SmtpAccess, compose, send
 from app.apply_engine.form_engine import FormRunResult, apply_via_form, assist_via_form, run_in_own_loop
@@ -41,8 +43,9 @@ from app.database.models.applications import (
     ConfirmationType,
 )
 from app.database.models.enums import ApplyChannel, MatchStatus, ResumeMode
+from app.jobs.cover_letters import ensure_cover_letter
 from app.notifications.service import dispatch_email, notify_application_status
-from app.resumes.generated import generate_for_job
+from app.resumes.generated import generate_for_job, render_pdf_bytes
 from app.resumes.storage import StorageBackend, get_storage
 
 log = logging.getLogger(__name__)
@@ -147,6 +150,31 @@ async def _resume_file(db: AsyncSession, storage: StorageBackend, user_id: uuid.
     return resume, path, content
 
 
+async def _prepare_cover_letter(db: AsyncSession, app: Application, job: Job, match: JobMatch | None,
+                                settings_row: UserJobSettings | None, resolver: AnswerResolver, workdir: Path) -> None:
+    """Give the resolver this job's details and (if enabled) its cover letter, as text and as a PDF file."""
+    resolver.job = {"title": job.title, "company": job.company_name, "description": (job.description or "")[:6000]}
+    if match is None or settings_row is None or not settings_row.cover_letter_enabled:
+        return
+    try:
+        letter = await ensure_cover_letter(db, app.user_id, job, match, get_llm_provider())
+    except Exception as exc:  # noqa: BLE001 - a cover letter is a bonus; never block the application
+        add_log(db, app, "cover_letter.error", f"Cover letter not written: {type(exc).__name__}", "WARNING")
+        return
+    if letter is None:
+        return
+    resolver.cover_letter = letter.text
+    add_log(db, app, "cover_letter.ready", f"Cover letter ready ({letter.method})", details={"notes": letter.notes})
+    try:
+        pdf = await render_pdf_bytes(cover_letter_html(letter.text))
+        path = workdir / "Cover letter.pdf"
+        path.write_bytes(pdf)
+    except Exception:  # noqa: BLE001 - fall back to a text file
+        path = workdir / "Cover letter.txt"
+        path.write_text(letter.text, encoding="utf-8")
+    resolver.cover_letter_file = path
+
+
 async def _save_evidence(storage: StorageBackend, app: Application, data: bytes | None, ext: str = "png") -> None:
     if data:
         key = f"{app.user_id}/evidence/{app.id}-{app.attempts}.{ext}"
@@ -211,10 +239,12 @@ async def execute_one(db: AsyncSession, app: Application, *, dry_run: bool, stor
             except Exception as exc:  # noqa: BLE001 - tailoring is best-effort; the original always works
                 app.resume_note = f"Tailoring not possible ({exc}); your original resume was used unchanged"
         add_log(db, app, "resume.selected", app.resume_note, details={"sha256": app.resume_sha256})
+        await _prepare_cover_letter(db, app, job, match, ctx.settings, resolver, Path(tmp))
 
         if app.channel == ApplyChannel.EMAIL:
             return await _execute_email(db, app, job, match, ctx.settings, file_name, file_type, resume_bytes,
-                                        dry_run=dry_run, storage=storage, email_sender=email_sender)
+                                        dry_run=dry_run, storage=storage, email_sender=email_sender,
+                                        cover_letter=resolver.cover_letter)
 
         url = app.apply_url or app.original_url
         add_log(db, app, "browser.start", f"{'Dry run' if dry_run else 'Applying'} via {url}")
@@ -262,7 +292,7 @@ async def _record_form_result(db: AsyncSession, app: Application, job: Job, sett
 
 async def _execute_email(db: AsyncSession, app: Application, job: Job, match: JobMatch, settings_row: UserJobSettings,
                          file_name: str, file_type: str, resume_bytes: bytes, *, dry_run: bool,
-                         storage: StorageBackend, email_sender: EmailSender) -> str:
+                         storage: StorageBackend, email_sender: EmailSender, cover_letter: str | None = None) -> str:
     profile = await db.scalar(select(CandidateProfile).where(CandidateProfile.user_id == app.user_id))
     integration = await db.scalar(select(EmailIntegration).where(EmailIntegration.user_id == app.user_id))
     if not job.apply_email:
@@ -272,10 +302,11 @@ async def _execute_email(db: AsyncSession, app: Application, job: Job, match: Jo
     from_addr = integration.username if integration else facts.get("email", "")
     draft = compose(to=job.apply_email, job_title=job.title, company=job.company_name, facts=facts,
                     matched_skills=list(match.matched_skills or []), from_addr=from_addr,
-                    resume_name=file_name, resume_type=file_type, resume_bytes=resume_bytes)
+                    resume_name=file_name, resume_type=file_type, resume_bytes=resume_bytes, body=cover_letter)
     app.answers = [{"label": "Email to", "value": draft.to, "source": "job"},
                    {"label": "Subject", "value": draft.subject, "source": "template"},
-                   {"label": "Body", "value": draft.body, "source": "verified profile"}]
+                   {"label": "Body", "value": draft.body,
+                    "source": "cover letter" if cover_letter else "verified profile"}]
     await _save_evidence(storage, app, draft.body.encode("utf-8"), ext="txt")
     if dry_run:
         app.dry_run_at = datetime.now(UTC)
@@ -312,11 +343,14 @@ async def assist_one(session_factory: async_sessionmaker[AsyncSession], app_id: 
         resolver = await build_resolver(db, app.user_id)
         settings_row = await db.scalar(select(UserJobSettings).where(UserJobSettings.user_id == app.user_id))
         job = await db.get(Job, app.job_id)
+        match = await db.get(JobMatch, app.job_match_id) if app.job_match_id else None
         with tempfile.TemporaryDirectory(prefix="autoapply-") as tmp:
             resume_info = await _resume_file(db, storage, app.user_id, Path(tmp))
             resume_path = resume_info[1] if resume_info else None
             if resume_info:
                 app.resume_id, app.resume_sha256 = resume_info[0].id, resume_info[0].sha256
+            if job is not None:
+                await _prepare_cover_letter(db, app, job, match, settings_row, resolver, Path(tmp))
             add_log(db, app, "assist.open", "Opened a pre-filled browser window: complete any CAPTCHA and submit it "
                                             "yourself")
             await db.commit()
@@ -404,5 +438,15 @@ async def run_queue(
         async with session_factory() as db:
             emailed = await dispatch_email(db, user_id)
             await db.commit()
-        return {"dry_run": effective_dry, "queued": created, "results": results, "processed": processed,
+        alerts: dict[str, Any] = {}
+        if not effective_dry and any(k in results for k in ("assisted", "needs_input", "failed")):
+            async with session_factory() as db:
+                try:
+                    from app.notifications.job_alerts import send_job_alerts
+
+                    alerts = await send_job_alerts(db, user_id, llm=get_llm_provider())
+                    await db.commit()
+                except Exception:  # noqa: BLE001 - alerts never break a run
+                    log.exception("Job alert after apply run failed")
+        return {"dry_run": effective_dry, "alerts": alerts, "queued": created, "results": results, "processed": processed,
                 "notifications": emailed}

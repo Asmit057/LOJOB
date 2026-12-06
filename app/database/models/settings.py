@@ -122,6 +122,13 @@ class UserJobSettings(UUIDPrimaryKeyMixin, TimestampMixin, Base):
                                           nullable=False)
     dry_run_mode: Mapped[bool] = mapped_column(Boolean, default=S["dry_run_mode"], server_default=true(),
                                                nullable=False)
+    # A cover letter for every job: added to email applications and to forms that ask for one, and included in job
+    # alerts for jobs you apply to yourself.
+    cover_letter_enabled: Mapped[bool] = mapped_column(Boolean, default=S["cover_letter_enabled"],
+                                                       server_default=true(), nullable=False)
+    # Answer extra screening questions from your verified profile (skills yes/no, motivation questions with AI).
+    smart_answers_enabled: Mapped[bool] = mapped_column(Boolean, default=S["smart_answers_enabled"],
+                                                        server_default=true(), nullable=False)
     notification_settings: Mapped[dict[str, Any]] = mapped_column(
         JSONType, default=default_notification_settings,
         server_default=text('\'{"email_enabled": true, "email_types": ["DAILY_SUMMARY", "HIGH_MATCH", '

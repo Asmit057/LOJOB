@@ -55,6 +55,22 @@ import { Notify, pretty, STATUS_COLORS, UI } from '../core/ui';
       </mat-card>
     }
 
+    <mat-card><mat-card-header><mat-card-title>Cover letter</mat-card-title>
+      <mat-card-subtitle>Written from your verified profile only. Used in applications and job alerts.</mat-card-subtitle></mat-card-header>
+      <mat-card-content>
+        @if (letter(); as l) {
+          <pre class="desc letter">{{ l.cover_letter }}</pre>
+          @if (l.method === 'template') { <p class="small muted">Written from a template (AI was off or its text couldn't be checked against your profile).</p> }
+          <div class="actions">
+            <button mat-stroked-button (click)="copyLetter()"><mat-icon>content_copy</mat-icon> Copy</button>
+            <button mat-button (click)="loadLetter(true)" [disabled]="letterBusy()"><mat-icon>refresh</mat-icon> Write a new one</button>
+          </div>
+        } @else {
+          <button mat-stroked-button (click)="loadLetter(false)" [disabled]="letterBusy()"><mat-icon>edit_note</mat-icon>
+            {{ letterBusy() ? 'Writing…' : 'Show cover letter' }}</button>
+        }
+      </mat-card-content></mat-card>
+
     <mat-card><mat-card-header><mat-card-title>Description</mat-card-title>
       <mat-card-subtitle>From the source (shown as plain text)</mat-card-subtitle></mat-card-header>
       <mat-card-content><pre class="desc">{{ j.description || 'No description provided by the source.' }}</pre></mat-card-content></mat-card>
@@ -62,6 +78,8 @@ import { Notify, pretty, STATUS_COLORS, UI } from '../core/ui';
   }`,
   styles: [`.decision.good { border-left: 4px solid #2e7d32; } .decision.warn { border-left: 4px solid #ef6c00; }
     .decision.bad { border-left: 4px solid #c62828; } .decision.info { border-left: 4px solid #1565c0; }
+    .letter { background: #fafbfc; border: 1px solid var(--jb-border); border-radius: 10px; padding: 16px; }
+    .actions { display: flex; gap: 8px; }
     .desc { white-space: pre-wrap; font-family: inherit; max-height: 480px; overflow: auto; }`],
 })
 export class JobDetailComponent implements OnInit {
@@ -72,9 +90,22 @@ export class JobDetailComponent implements OnInit {
   pretty = pretty;
   colors = STATUS_COLORS;
   job = signal<any>(null);
+  letter = signal<{ cover_letter: string; method: string } | null>(null);
+  letterBusy = signal(false);
 
   ngOnInit(): void { this.load(); }
   load(): void { this.api.get(`/jobs/${this.id}`).subscribe({ next: j => this.job.set(j), error: e => this.notify.err(e) }); }
+  loadLetter(fresh: boolean): void {
+    this.letterBusy.set(true);
+    const path = `/jobs/${this.id}/cover-letter`;
+    (fresh ? this.api.post(path) : this.api.get(path)).subscribe({
+      next: l => { this.letter.set(l); this.letterBusy.set(false); },
+      error: e => { this.notify.err(e); this.letterBusy.set(false); },
+    });
+  }
+  copyLetter(): void {
+    navigator.clipboard.writeText(this.letter()?.cover_letter ?? '').then(() => this.notify.ok('Copied'));
+  }
   components(m: any): any[] { return Object.entries(m.components).map(([key, c]: any) => ({ key, ...c })); }
   apply(): void {
     this.api.post(`/jobs/${this.id}/apply`, { run_now: false }).subscribe({

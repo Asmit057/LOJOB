@@ -213,8 +213,10 @@ async def score_user_matches(
     def similarity(job: Job) -> tuple[float | None, str]:
         if not candidate.profile_text:
             return None, "none"
-        if profile_vec is not None and job.embedding is not None:
-            return embedding_similarity(profile_vec, job.embedding), "embeddings"
+        same_model = embedder is not None and job.embedding_model == embedder.model
+        if profile_vec is not None and job.embedding is not None and same_model:
+            sim_range = getattr(embedder, "similarity_range", (0.15, 0.60))
+            return embedding_similarity(profile_vec, job.embedding, sim_range), "embeddings"
         if lexical is None:  # embedding cap reached for this job: fall back for now
             return LexicalSimilarity([_job_text(job), candidate.profile_text]).similarity(
                 candidate.profile_text, _job_text(job)), "tf-idf"

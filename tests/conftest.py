@@ -96,7 +96,7 @@ API = "/api/v1"
 async def register_and_login(client: AsyncClient, email: str = "asha@example.com",
                              password: str = "Secret123", full_name: str = "Asha Rao") -> dict[str, str]:
     r = await client.post(f"{API}/auth/register", json={"email": email, "password": password,
-                                                         "full_name": full_name})
+                                                         "full_name": full_name, "accept_terms": True})
     assert r.status_code == 201, r.text
     r = await client.post(f"{API}/auth/login", json={"email": email, "password": password})
     assert r.status_code == 200, r.text

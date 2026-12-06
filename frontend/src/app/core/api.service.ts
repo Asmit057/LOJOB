@@ -20,8 +20,8 @@ export class ApiService {
   put<T = any>(path: string, body: any): Observable<T> {
     return this.http.put<T>(this.base + path, body);
   }
-  delete<T = any>(path: string): Observable<T> {
-    return this.http.delete<T>(this.base + path);
+  delete<T = any>(path: string, body?: any): Observable<T> {
+    return this.http.delete<T>(this.base + path, { body });
   }
   upload<T = any>(path: string, form: FormData): Observable<T> {
     return this.http.post<T>(this.base + path, form);

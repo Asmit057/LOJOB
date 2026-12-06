@@ -255,7 +255,7 @@ class ResumeAnalyzer:
         rules = rule_based_extract(text)
         if not use_ai or self.llm is None:
             if use_ai and self.llm is None:
-                rules.warnings.append("AI parsing is not configured (no OPENAI_API_KEY); used rule-based extraction.")
+                rules.warnings.append("AI parsing is not configured (no AI key); used rule-based extraction.")
             return rules
 
         truncated = text[: self.max_chars]

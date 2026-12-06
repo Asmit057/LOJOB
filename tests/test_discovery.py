@@ -54,7 +54,7 @@ async def test_new_user_gets_seeded_companies_and_source_list(client: AsyncClien
     assert {c["ats_type"] for c in companies} >= {"greenhouse", "lever", "ashby", "smartrecruiters", "workable"}
 
     sources = {s["key"]: s for s in (await client.get(f"{API}/sources", headers=auth_headers)).json()}
-    assert len(sources) == 14
+    assert len(sources) == 15 and sources["workday"]["auto_apply_supported"] is False
     assert sources["greenhouse"]["configured"] and sources["greenhouse"]["auto_apply_supported"]
     assert sources["linkedin"]["auto_apply_supported"] is False
     assert "email" in sources["linkedin"]["configuration_hint"].lower()

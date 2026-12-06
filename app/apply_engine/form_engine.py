@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from app.apply_engine.answers import AnswerResolver, FormField, Resolution
+from app.apply_engine.answers import COVER_LETTER_FILE, AnswerResolver, FormField, Resolution
 
 Outcome = Literal["SUBMITTED_CONFIRMED", "SUBMITTED_UNCONFIRMED", "DRY_RUN_FILLED", "NEEDS_INPUT",
                   "BLOCKED_CAPTCHA", "BLOCKED_LOGIN", "NO_FORM", "VALIDATION_ERROR", "ERROR",
@@ -166,7 +166,8 @@ async def _fill(form: Any, resolution: Resolution, resume_path: Path | None, len
     filled = 0
     for fill in resolution.fills:
         try:
-            await _fill_one(form, fill, resume_path)
+            await _fill_one(form, fill, resolution.cover_letter_file if fill.value == COVER_LETTER_FILE
+                            else resume_path)
             filled += 1
         except Exception:  # noqa: BLE001
             if not lenient:
@@ -236,6 +237,8 @@ async def apply_via_form(url: str, resolver: AnswerResolver, resume_path: Path |
                       for f in await form.evaluate(_EXTRACT_JS)]
             steps.append(f"Found {len(fields)} fields")
             resolution = resolver.resolve(fields)
+            if resolution.pending and (n := await resolver.answer_with_ai(resolution)):
+                steps.append(f"Answered {n} open question(s) from your verified profile with AI")
             if resolution.pending:
                 return FormRunResult("NEEDS_INPUT", f"{len(resolution.pending)} required question(s) need your answer",
                                      fields=fields, resolution=resolution, screenshot=await shot(),
@@ -328,6 +331,8 @@ async def assist_via_form(url: str, resolver: AnswerResolver, resume_path: Path 
                                                                              "options")})
                           for f in await form.evaluate(_EXTRACT_JS)]
                 resolution = resolver.resolve(fields)
+                if resolution.pending:
+                    await resolver.answer_with_ai(resolution)
                 filled = await _fill(form, resolution, resume_path, lenient=True)
                 steps.append(f"Pre-filled {filled} of {len(fields)} fields; please complete the rest and submit")
                 if await _has_captcha(page):

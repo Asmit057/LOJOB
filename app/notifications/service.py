@@ -97,6 +97,49 @@ def set_mailer_override(mailer: Mailer | None) -> None:
 
 
 async def dispatch_email(db: AsyncSession, user_id: uuid.UUID) -> dict[str, Any]:
+    """Deliver new notifications: one grouped email, plus WhatsApp for the types you chose (e.g. "You applied")."""
+    result = await _dispatch_email_only(db, user_id)
+    result["whatsapp"] = await dispatch_whatsapp(db, user_id)
+    return result
+
+
+DEFAULT_WHATSAPP_TYPES = ["APPLICATION_SUBMITTED", "INTERVIEW"]
+
+
+async def dispatch_whatsapp(db: AsyncSession, user_id: uuid.UUID) -> str:
+    """Send not-yet-sent notifications of your chosen types to your WhatsApp, as one message."""
+    from app.database.models import WhatsAppIntegration
+    from app.notifications.whatsapp import WhatsAppError, send_whatsapp
+
+    wa = await db.scalar(select(WhatsAppIntegration).where(WhatsAppIntegration.user_id == user_id))
+    if wa is None or not wa.enabled:
+        return "NOT_CONFIGURED"
+    settings_row = await db.scalar(select(UserJobSettings).where(UserJobSettings.user_id == user_id))
+    prefs = dict(settings_row.notification_settings or {}) if settings_row else {}
+    types = set(prefs.get("whatsapp_types", DEFAULT_WHATSAPP_TYPES))
+    if not types:
+        return "DISABLED"
+    since = datetime.now(UTC) - EMAIL_LOOKBACK
+    pending = [n for n in (await db.scalars(select(Notification).where(
+        Notification.user_id == user_id, Notification.created_at >= since, Notification.type.in_(types))
+        .order_by(Notification.created_at))).all() if "whatsapp" not in (n.data or {})]
+    if not pending:
+        return "NOTHING_TO_SEND"
+    lines = ["*LOJOB*"] + [f"- {n.body if n.type == NotificationType.APPLICATION_SUBMITTED else n.title}"
+                           for n in pending[:15]]
+    if len(pending) > 15:
+        lines.append(f"...and {len(pending) - 15} more in LOJOB")
+    try:
+        await send_whatsapp(wa.phone, wa.api_key, "\n".join(lines))
+        status_, wa.last_sent_at, wa.last_error = "SENT", datetime.now(UTC), None
+    except WhatsAppError as exc:
+        status_, wa.last_error = "FAILED", str(exc)[:500]
+    for n in pending:
+        n.data = {**(n.data or {}), "whatsapp": status_}
+    return status_
+
+
+async def _dispatch_email_only(db: AsyncSession, user_id: uuid.UUID) -> dict[str, Any]:
     """Send all not-yet-emailed notifications as one email (respecting your notification settings)."""
     settings_row = await db.scalar(select(UserJobSettings).where(UserJobSettings.user_id == user_id))
     prefs = dict(settings_row.notification_settings or {}) if settings_row else {}
@@ -205,12 +248,30 @@ STATUS_NOTIFICATIONS: dict[ApplicationStatus, tuple[NotificationType, str]] = {
 }
 
 
+async def applied_message(db: AsyncSession, app: Application, how: str) -> str:
+    """'You applied on 06 Dec 2026 for the role X at Y.' (the date in your timezone)."""
+    from zoneinfo import ZoneInfo
+
+    settings_row = await db.scalar(select(UserJobSettings).where(UserJobSettings.user_id == app.user_id))
+    when = (app.submitted_at or datetime.now(UTC))
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    try:
+        when = when.astimezone(ZoneInfo(settings_row.timezone if settings_row else "UTC"))
+    except Exception:  # noqa: BLE001
+        pass
+    text = f"You applied on {when:%d %b %Y} for the role {app.job_title} at {app.company_name}."
+    return f"{text} {how}".strip()
+
+
 async def notify_application_status(db: AsyncSession, app: Application, status: ApplicationStatus,
                                     message: str) -> None:
     spec = STATUS_NOTIFICATIONS.get(status)
     if spec is None:
         return
     type_, title = spec
+    if status == ApplicationStatus.APPLIED:
+        message = await applied_message(db, app, message)
     await notify(db, app.user_id, type_, title.format(title=app.job_title, company=app.company_name), message,
                  data={"application_id": str(app.id), "status": status.value},
                  dedup_key=f"app:{app.id}:{status.value}:{app.attempts}")

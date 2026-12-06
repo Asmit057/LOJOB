@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
+from app.admin.router import router as admin_router
 from app.answers.router import router as answers_router
 from app.applications.router import router as applications_router
 from app.auth.router import router as auth_router
@@ -18,6 +19,7 @@ from app.core.config import get_settings
 from app.core.rate_limit import limiter
 from app.job_sources.router import router as sources_router
 from app.jobs.router import router as jobs_router
+from app.notifications.alerts_router import router as alerts_router
 from app.notifications.router import router as notifications_router
 from app.profiles.router import router as profile_router
 from app.resumes.generated_router import router as generated_resumes_router
@@ -74,10 +76,17 @@ def create_app() -> FastAPI:
     routers = (
         auth_router, users_router, profile_router, preferences_router, automation_router, settings_router,
         generated_resumes_router, resumes_router, answers_router, sources_router, tracking_router,
-        applications_router, notifications_router, jobs_router,
+        applications_router, alerts_router, notifications_router, jobs_router, admin_router,
     )
     for router in routers:
         app.include_router(router, prefix=prefix)
+
+    @app.get(f"{prefix}/site", tags=["Health"], summary="Public site facts for the legal pages")
+    async def site() -> dict[str, str | None]:
+        ai = settings.ai()
+        return {"name": settings.APP_NAME, "contact_email": settings.CONTACT_EMAIL,
+                "ai_provider": {"openai": "OpenAI", "gemini": "Google Gemini", "groq": "Groq"}.get(
+                    ai.provider, ai.provider) if ai else None}
 
     @app.get("/health", tags=["Health"])
     async def health() -> dict[str, str]:

@@ -19,6 +19,10 @@ ATS_URL_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("workable", re.compile(r"https?://apply\.workable\.com/([\w-]+)", re.I)),
 ]
 _NOT_BOARD_TOKENS = {"embed", "j", "api", "jobs", "oneclick-ui", "v1"}
+# Workday careers sites: https://{tenant}.wd{N}.myworkdayjobs.com/[en-US/]{site}/...  -> token "tenant.wdN/site"
+WORKDAY_URL_RE = re.compile(r"https?://([\w-]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([\w-]+)", re.I)
+# ATSs whose application forms need an account on the employer's site: jobs are found, but you apply yourself.
+NO_AUTO_APPLY_ATS = {"workday"}
 
 EMAIL_APPLY_RE = re.compile(
     r"(?:send|email|e-mail|mail|share|forward)\s+(?:your\s+|an?\s+|updated\s+)*(?:cv|resume|résumé|profile|application)"
@@ -140,6 +144,8 @@ def detect_ats(url: str | None) -> tuple[str | None, str | None]:
     """Return (ats_type, board_token) when a URL points at a supported public ATS."""
     if not url:
         return None, None
+    if (m := WORKDAY_URL_RE.search(url)) and m.group(3).lower() not in ("wday", "job"):
+        return "workday", f"{m.group(1).lower()}.{m.group(2).lower()}/{m.group(3)}"
     for ats, pattern in ATS_URL_PATTERNS:
         m = pattern.search(url)
         if m and m.group(1).lower() not in _NOT_BOARD_TOKENS:
@@ -181,7 +187,9 @@ def finalize(job: NormalizedJob) -> NormalizedJob:
             ats, board = detect_ats(job.original_url)
         if ats:
             job.ats_type, job.ats_board = ats, board
-    if job.ats_type and job.ats_type != "careers_page":
+    if job.ats_type in NO_AUTO_APPLY_ATS:
+        job.apply_channel = ApplyChannel.ASSIST
+    elif job.ats_type and job.ats_type != "careers_page":
         job.apply_channel = ApplyChannel.ATS_FORM
     elif m := EMAIL_APPLY_RE.search(job.description or ""):
         job.apply_channel, job.apply_email = ApplyChannel.EMAIL, m.group(1)

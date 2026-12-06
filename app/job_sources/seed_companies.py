@@ -46,6 +46,15 @@ SEED_COMPANIES: list[tuple[str, str, str]] = [
     ("Experian", "smartrecruiters", "Experian"),
     ("Hugging Face", "workable", "huggingface"),
     ("Netguru", "workable", "netguru"),
+    # Workday (checked 2026-12-06): found automatically, you apply yourself (Workday needs an account per employer).
+    ("NVIDIA", "workday", "nvidia.wd5/NVIDIAExternalCareerSite"),
+    ("Salesforce", "workday", "salesforce.wd12/External_Career_Site"),
+    ("Cisco", "workday", "cisco.wd5/Cisco_Careers"),
+    ("Intel", "workday", "intel.wd1/External"),
+    ("Adobe", "workday", "adobe.wd5/external_experienced"),
+    ("Mastercard", "workday", "mastercard.wd1/CorporateCareers"),
+    ("HP", "workday", "hp.wd5/ExternalCareerSite"),
+    ("PayPal", "workday", "paypal.wd1/jobs"),
 ]
 
 

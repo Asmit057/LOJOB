@@ -4,6 +4,7 @@ The message uses only verified profile facts and attaches your original resume u
 mail server accepted the message: that is reported as EMAIL_SENT, not as an employer confirmation.
 """
 
+import re
 import smtplib
 import ssl
 from dataclasses import dataclass
@@ -34,8 +35,18 @@ class EmailDraft:
 
 
 def compose(*, to: str, job_title: str, company: str, facts: dict[str, str], matched_skills: list[str],
-            from_addr: str, resume_name: str, resume_type: str, resume_bytes: bytes) -> EmailDraft:
+            from_addr: str, resume_name: str, resume_type: str, resume_bytes: bytes,
+            body: str | None = None) -> EmailDraft:
+    """Build the application email. `body` (the job's cover letter) replaces the short default text."""
     name = facts.get("full_name", "")
+    if body:
+        if not re.search(r"resume|cv", body, re.I):
+            body += "\n\nMy resume is attached."
+        return EmailDraft(
+            to=to, subject=f"Application: {job_title} - {name}".strip(" -"), body=body.strip(), from_addr=from_addr,
+            from_name=name, reply_to=facts.get("email"), attachment_name=resume_name, attachment_type=resume_type,
+            attachment=resume_bytes,
+        )
     lines = [f"Dear {company} hiring team,", "",
              f"I would like to apply for the {job_title} position."]
     about = []

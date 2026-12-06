@@ -244,6 +244,8 @@ class BoardConnector(JobSourceConnector):
     kind = SourceKind.ATS_BOARD
     auto_apply_supported = True
     ats_type: ClassVar[str]
+    # True when fetch_board returns the WHOLE board (jobs missing from it are closed); False for search-based boards.
+    complete_listing: ClassVar[bool] = True
 
     def is_configured(self, criteria: SearchCriteria) -> tuple[bool, str | None]:
         if not criteria.companies_for(self.ats_type):
@@ -274,7 +276,8 @@ class BoardConnector(JobSourceConnector):
                 result.warnings.append(f"{company.name}: board '{company.board_token}' not found")
                 continue
             result.company_status[company.id] = ("OK", len(jobs), None)
-            result.complete_boards[f"{self.ats_type}:{company.board_token}"] = {j.external_id for j in jobs}
+            if self.complete_listing:
+                result.complete_boards[f"{self.ats_type}:{company.board_token}"] = {j.external_id for j in jobs}
             result.jobs.extend(jobs)
         if companies and failures == len(companies):
             raise ConnectorError("All boards failed: " + "; ".join(result.warnings[:3]))

@@ -35,6 +35,11 @@ def set_renderer_override(renderer: PdfRenderer | None) -> None:
     _renderer_override = renderer
 
 
+async def render_pdf_bytes(page_html: str) -> bytes:
+    """Render any HTML page to PDF (the test override applies here too)."""
+    return await (_renderer_override or _default_renderer)(page_html)
+
+
 def _requirements(job: Job) -> JobRequirements:
     if job.requirements:
         return JobRequirements.model_validate(job.requirements)

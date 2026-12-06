@@ -20,6 +20,7 @@ class NotificationType(StrEnum):
     ACTION_REQUIRED = "ACTION_REQUIRED"      # needs your approval / answers / to finish (CAPTCHA, login)
     INTERVIEW = "INTERVIEW"
     STATUS_UPDATE = "STATUS_UPDATE"          # e.g. a suggested status from a company reply
+    JOB_ALERT = "JOB_ALERT"                  # jobs to apply to yourself (sent by email / WhatsApp with cover letters)
 
 
 class Notification(UUIDPrimaryKeyMixin, TimestampMixin, Base):

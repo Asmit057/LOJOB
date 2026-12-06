@@ -40,7 +40,7 @@ class SourceUpdate(BaseModel):
 class CompanyCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     ats_type: AtsType
-    board_token: str | None = Field(default=None, min_length=1, max_length=255, pattern=r"^[\w.%-]+$")
+    board_token: str | None = Field(default=None, min_length=1, max_length=255, pattern=r"^[\w.%/-]+$")
     careers_url: HttpUrl | None = None
 
     @model_validator(mode="after")

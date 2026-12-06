@@ -13,6 +13,7 @@ from app.database.models.jobs import (
     JobSource,
     TrackedCompany,
     UserSourceConfig,
+    WhatsAppIntegration,
 )
 from app.database.models.notifications import Notification, NotificationType
 from app.database.models.profile import (
@@ -56,4 +57,5 @@ __all__ = [
     "User",
     "UserJobSettings",
     "UserSourceConfig",
+    "WhatsAppIntegration",
 ]

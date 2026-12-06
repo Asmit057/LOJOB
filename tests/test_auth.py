@@ -6,7 +6,7 @@ from tests.conftest import API, register_and_login
 
 async def test_register_returns_user_without_password(client: AsyncClient) -> None:
     r = await client.post(f"{API}/auth/register",
-                          json={"email": "New@Example.com", "password": "Secret123", "full_name": "New User"})
+                          json={"email": "New@Example.com", "password": "Secret123", "full_name": "New User", "accept_terms": True})
     assert r.status_code == 201
     body = r.json()
     assert body["email"] == "new@example.com"
@@ -16,13 +16,13 @@ async def test_register_returns_user_without_password(client: AsyncClient) -> No
 async def test_duplicate_email_is_rejected_case_insensitively(client: AsyncClient) -> None:
     await register_and_login(client, email="dup@example.com")
     r = await client.post(f"{API}/auth/register",
-                          json={"email": "DUP@example.com", "password": "Secret123", "full_name": "X"})
+                          json={"email": "DUP@example.com", "password": "Secret123", "full_name": "X", "accept_terms": True})
     assert r.status_code == 409
 
 
 async def test_weak_password_is_rejected(client: AsyncClient) -> None:
     r = await client.post(f"{API}/auth/register",
-                          json={"email": "a@example.com", "password": "onlyletters", "full_name": "A"})
+                          json={"email": "a@example.com", "password": "onlyletters", "full_name": "A", "accept_terms": True})
     assert r.status_code == 422
 
 

@@ -123,6 +123,7 @@ class AtsType(StrEnum):
     ASHBY = "ashby"
     SMARTRECRUITERS = "smartrecruiters"
     WORKABLE = "workable"
+    WORKDAY = "workday"            # found automatically; applying needs an account there, so you apply yourself
     CAREERS_PAGE = "careers_page"
 
 

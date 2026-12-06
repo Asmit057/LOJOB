@@ -42,7 +42,7 @@ import { Notify, pretty, UI } from '../core/ui';
             <mat-select [(ngModel)]="c.ats_type" name="ct">@for (t of atsTypes; track t) { <mat-option [value]="t">{{ t }}</mat-option> }</mat-select></mat-form-field>
           @if (c.ats_type === 'careers_page') {
             <mat-form-field appearance="outline"><mat-label>Careers URL</mat-label><input matInput [(ngModel)]="c.careers_url" name="cu"></mat-form-field>
-          } @else { <mat-form-field appearance="outline"><mat-label>Board token</mat-label><input matInput [(ngModel)]="c.board_token" name="cb"></mat-form-field> }
+          } @else { <mat-form-field appearance="outline"><mat-label>Board token</mat-label><input matInput [(ngModel)]="c.board_token" name="cb" [placeholder]="c.ats_type === 'workday' ? 'company.wd5/SiteName' : ''"></mat-form-field> }
           <button mat-flat-button color="primary" (click)="addCompany()">Add</button>
         </div>
         <table mat-table [dataSource]="companies()" class="full">
@@ -81,8 +81,45 @@ import { Notify, pretty, UI } from '../core/ui';
             <button mat-button color="warn" (click)="disconnect()">Disconnect</button> }</div>
       </div>
     </mat-tab>
+
+    <mat-tab label="WhatsApp">
+      <div class="pad wa">
+        <p class="muted">Get job alerts and "you applied" messages on WhatsApp. It's free and uses CallMeBot, which sends
+          messages only to your own number.</p>
+        @if (wa(); as w) {
+          @if (w.connected) {
+            <p><span class="pill good">Connected</span> {{ w.phone_masked }}
+              @if (w.last_sent_at) { <span class="small muted">· last message {{ w.last_sent_at | date: 'd MMM, HH:mm' }}</span> }</p>
+            @if (w.last_error) { <p class="small bad-text">Last problem: {{ w.last_error }}</p> }
+          } @else {
+            <ol class="steps">
+              <li>Open the <a href="https://www.callmebot.com/blog/free-api-whatsapp-messages/" target="_blank" rel="noopener">CallMeBot
+                WhatsApp page</a> and follow its steps: save their number and send them the activation message from your WhatsApp.</li>
+              <li>CallMeBot replies with your personal API key.</li>
+              <li>Enter your number and that key below, then send a test.</li>
+            </ol>
+          }
+        }
+        <div class="inline">
+          <mat-form-field appearance="outline"><mat-label>WhatsApp number</mat-label>
+            <input matInput [(ngModel)]="w.phone" name="wp" placeholder="+91 98765 43210" autocomplete="tel"></mat-form-field>
+          <mat-form-field appearance="outline"><mat-label>CallMeBot API key</mat-label>
+            <input matInput type="password" [(ngModel)]="w.api_key" name="wk" autocomplete="off"
+              [placeholder]="wa()?.connected ? 'unchanged unless you type a new one' : ''"></mat-form-field>
+        </div>
+        <div class="actions">
+          <button mat-flat-button color="primary" (click)="saveWhatsApp()" [disabled]="!w.phone || (!w.api_key && !wa()?.connected)">Save</button>
+          @if (wa()?.connected) {
+            <button mat-stroked-button (click)="testWhatsApp()">Send a test message</button>
+            <button mat-button color="warn" (click)="disconnectWhatsApp()">Disconnect</button>
+          }
+        </div>
+        <p class="small muted">Choose what is sent on WhatsApp in <a routerLink="/settings">Auto-Apply Settings</a> (Notifications and Job alerts).</p>
+      </div>
+    </mat-tab>
   </mat-tab-group>`,
-  styles: [`.pad { padding: 16px 0; }`],
+  styles: [`.pad { padding: 16px 0; } .wa { max-width: 720px; } .steps { line-height: 1.7; padding-left: 20px; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }`],
 })
 export class IntegrationsComponent implements OnInit {
   private api = inject(ApiService);
@@ -94,7 +131,9 @@ export class IntegrationsComponent implements OnInit {
   hasEmail = signal(false);
   scols = ['name', 'health', 'on', 'auto'];
   ccols = ['name', 'status', 'on', 'del'];
-  atsTypes = ['greenhouse', 'lever', 'ashby', 'smartrecruiters', 'workable', 'careers_page'];
+  atsTypes = ['greenhouse', 'lever', 'ashby', 'smartrecruiters', 'workable', 'workday', 'careers_page'];
+  wa = signal<{ connected: boolean; phone_masked?: string; enabled?: boolean; last_sent_at?: string; last_error?: string } | null>(null);
+  w = { phone: '', api_key: '' };
   detectUrl = '';
   c: any = { name: '', ats_type: 'greenhouse', board_token: '', careers_url: '' };
   e: any = { imap_host: 'imap.gmail.com', imap_port: 993, username: '', password: '', folder: 'INBOX', lookback_days: 7,
@@ -102,6 +141,7 @@ export class IntegrationsComponent implements OnInit {
 
   ngOnInit(): void {
     this.load();
+    this.loadWhatsApp();
     this.api.get('/integrations/email').subscribe({ next: r => { this.e = { ...this.e, ...r, password: '' }; this.hasEmail.set(true); }, error: () => {} });
   }
   load(): void {
@@ -126,5 +166,23 @@ export class IntegrationsComponent implements OnInit {
     this.api.put('/integrations/email', body).subscribe({ next: () => { this.notify.ok('Saved'); this.hasEmail.set(true); this.e.password = ''; }, error: e => this.notify.err(e) });
   }
   testEmail(): void { this.api.post('/integrations/email/test').subscribe(r => r.ok ? this.notify.ok('Login works') : this.notify.err({ message: r.error })); }
+  loadWhatsApp(): void { this.api.get('/integrations/whatsapp').subscribe(r => this.wa.set(r)); }
+  saveWhatsApp(): void {
+    const body: any = { phone: this.w.phone, enabled: true };
+    if (this.w.api_key) body.api_key = this.w.api_key;
+    this.api.put('/integrations/whatsapp', body).subscribe({
+      next: r => { this.wa.set(r); this.w = { phone: '', api_key: '' }; this.notify.ok('WhatsApp saved. Send a test to check it.'); },
+      error: e => this.notify.err(e),
+    });
+  }
+  testWhatsApp(): void {
+    this.api.post('/integrations/whatsapp/test').subscribe({
+      next: r => { r.ok ? this.notify.ok(r.message) : this.notify.err({ message: r.message }); this.loadWhatsApp(); },
+      error: e => this.notify.err(e),
+    });
+  }
+  disconnectWhatsApp(): void {
+    this.api.delete('/integrations/whatsapp').subscribe(() => { this.wa.set({ connected: false }); this.notify.ok('WhatsApp disconnected'); });
+  }
   disconnect(): void { this.api.delete('/integrations/email').subscribe(() => { this.hasEmail.set(false); this.notify.ok('Disconnected'); }); }
 }
